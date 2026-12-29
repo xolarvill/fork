@@ -138,74 +138,65 @@ export function VaultView({
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between border-b border-zinc-200/80 bg-white px-7 py-5">
-        <div>
-          <h1 className="text-[18px] font-semibold tracking-tight text-zinc-900">
-            凭证库
-          </h1>
-          <p className="mt-0.5 text-[13px] text-zinc-500">
-            整机只存一份主凭证。更新一处，所有已绑定项目下次运行自动生效。
-          </p>
-        </div>
-        <Button onClick={() => setEditing({ profile: null, open: true })}>
-          <Plus className="h-3.5 w-3.5" />
-          新建凭证包
-        </Button>
-      </header>
-
-      <div className="flex-1 overflow-y-auto px-7 py-5">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(["all", "shopify", "google", "ai", "ads", "custom"] as const).map((cat) => {
-              const active = category === cat;
-              const label = cat === "all" ? "全部" : CATEGORY_META[cat].label;
-              const count =
-                cat === "all"
-                  ? profiles.length
-                  : profiles.filter((p) => p.category === cat).length;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategory(cat)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                    active
-                      ? "border-zinc-900 bg-zinc-900 text-white"
-                      : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900",
-                  )}
-                >
-                  <span>{label}</span>
-                  <span
-                    className={cn(
-                      "tabular-nums text-[11px]",
-                      active ? "text-zinc-300" : "text-zinc-400",
-                    )}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="relative w-60">
+      <header className="flex items-center justify-between gap-4 border-b border-zinc-200/80 bg-white px-7 pt-1 pb-4">
+        <h1 className="text-[18px] font-semibold tracking-tight text-zinc-900">
+          凭证库
+        </h1>
+        <div className="flex items-center gap-2.5">
+          <div className="relative w-56">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-zinc-400" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索名称、标识或字段..."
+              placeholder="搜索凭证..."
               className="pl-8"
             />
           </div>
+          <Button onClick={() => setEditing({ profile: null, open: true })}>
+            <Plus className="h-3.5 w-3.5" />
+            新建凭证包
+          </Button>
+        </div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto px-7 py-5">
+        <div className="mb-4 flex flex-wrap items-center gap-1.5">
+          {(["all", "shopify", "google", "ai", "ads", "custom"] as const).map((cat) => {
+            const active = category === cat;
+            const label = cat === "all" ? "全部" : CATEGORY_META[cat].label;
+            const count =
+              cat === "all"
+                ? profiles.length
+                : profiles.filter((p) => p.category === cat).length;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  active
+                    ? "border-zinc-900 bg-zinc-900 text-white"
+                    : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900",
+                )}
+              >
+                <span>{label}</span>
+                <span
+                  className={cn(
+                    "tabular-nums text-[11px]",
+                    active ? "text-zinc-300" : "text-zinc-400",
+                  )}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {filtered.length === 0 ? (
           <Card className="flex flex-col items-center justify-center py-16 text-center">
-            <p className="text-sm font-medium text-zinc-700">没有匹配的凭证包</p>
-            <p className="mt-1 text-xs text-zinc-400">
-              调整筛选条件，或新建一个服务凭证包。
-            </p>
+            <p className="text-sm font-medium text-zinc-500">无匹配凭证</p>
           </Card>
         ) : (
           <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
@@ -491,7 +482,6 @@ function ProfileEditorModal({
       open={open}
       onClose={onClose}
       title={isNew ? "新建凭证包" : `编辑 · ${initial?.name}`}
-      description="一次录入，跨多个项目复用。Agent 只能看到标识和字段名，永远读不到明文。"
       maxWidth="max-w-xl"
       footer={
         <>
@@ -569,7 +559,7 @@ function ProfileEditorModal({
           </div>
           <div className="flex items-end pb-1">
             <div className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 py-1.5">
-              <span className="text-xs text-zinc-700">高敏（绑定需二次验证）</span>
+              <span className="text-xs text-zinc-700">高敏凭证</span>
               <Switch
                 checked={highSensitivity}
                 onCheckedChange={setHighSensitivity}
@@ -586,7 +576,7 @@ function ProfileEditorModal({
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="例如：生产店铺只读/管理权限，供 SEO 和财务报表复用"
+            placeholder="备注..."
           />
         </div>
 
@@ -626,11 +616,11 @@ function ProfileEditorModal({
           </div>
           <div className="min-w-0">
             <p className="text-xs font-medium text-zinc-800">
-              拖入 Google Service Account JSON 文件（或点击选择）
+              拖入或选择 .json 文件
             </p>
-            <p className="truncate text-[11px] text-zinc-500">
-              {jsonMeta ?? "Fork 会识别 project_id 与 client_email，运行时动态挂载并自动销毁"}
-            </p>
+            {jsonMeta && (
+              <p className="truncate text-[11px] text-zinc-500">{jsonMeta}</p>
+            )}
           </div>
         </div>
 

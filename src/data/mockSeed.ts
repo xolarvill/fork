@@ -17,7 +17,6 @@ export const INITIAL_PROFILES: SecretProfile[] = [
     slug: "shopify-main",
     name: "主站 Shopify Admin",
     category: "shopify",
-    description: "生产店铺管理与订单分析凭证（跨 SEO / 财务 / 广告复用）",
     fields: [
       {
         key: "domain",
@@ -47,7 +46,6 @@ export const INITIAL_PROFILES: SecretProfile[] = [
     slug: "shopify-test",
     name: "测试站 Shopify Admin",
     category: "shopify",
-    description: "Staging 沙箱店铺，用于脚本联调与模板测试",
     fields: [
       {
         key: "domain",
@@ -77,7 +75,6 @@ export const INITIAL_PROFILES: SecretProfile[] = [
     slug: "ga4-main",
     name: "主站 GA4 分析",
     category: "google",
-    description: "Google Analytics 4 Data API（含临时挂载服务账号 JSON）",
     fields: [
       {
         key: "property_id",
@@ -103,7 +100,6 @@ export const INITIAL_PROFILES: SecretProfile[] = [
     slug: "gsc-main",
     name: "主站 GSC 搜索控制台",
     category: "google",
-    description: "Search Console 关键词与收录数据只读权限",
     fields: [
       {
         key: "site_url",
@@ -129,7 +125,6 @@ export const INITIAL_PROFILES: SecretProfile[] = [
     slug: "openai-main",
     name: "OpenAI API",
     category: "ai",
-    description: "通用文本生成与广告素材批量改写",
     fields: [
       {
         key: "api_key",
@@ -147,7 +142,6 @@ export const INITIAL_PROFILES: SecretProfile[] = [
     slug: "stripe-prod",
     name: "Stripe Production",
     category: "ads",
-    description: "生产支付与结算接口（已开启高敏二次确认）",
     fields: [
       {
         key: "secret_key",
@@ -241,7 +235,7 @@ export const INITIAL_ACTIVITIES: ActivityEntry[] = [
     type: "redaction",
     projectName: "seo-audit",
     profileSlugs: ["shopify-main"],
-    summary: "静默运行 python audit.py，拦截并打码 1 处意外输出的 SHOPIFY_TOKEN",
+    summary: "python audit.py · 拦截 SHOPIFY_TOKEN",
     redactionCount: 1,
   },
   {
@@ -250,7 +244,7 @@ export const INITIAL_ACTIVITIES: ActivityEntry[] = [
     type: "silent_run",
     projectName: "seo-audit",
     profileSlugs: ["gsc-main", "ga4-main"],
-    summary: "静默运行 python sync_search.py（动态挂载 2 个临时 JSON，退出后已销毁）",
+    summary: "python sync_search.py · 挂载 2 个 JSON",
   },
   {
     id: "act-3",
@@ -258,7 +252,7 @@ export const INITIAL_ACTIVITIES: ActivityEntry[] = [
     type: "silent_run",
     projectName: "ads-creative",
     profileSlugs: ["shopify-main", "openai-main"],
-    summary: "静默运行 pnpm generate:copy",
+    summary: "pnpm generate:copy",
   },
   {
     id: "act-4",
@@ -266,7 +260,7 @@ export const INITIAL_ACTIVITIES: ActivityEntry[] = [
     type: "approval",
     projectName: "ads-creative",
     profileSlugs: ["shopify-main", "openai-main"],
-    summary: "一次性批量批准并绑定 2 个凭证包（来源：Claude Code）",
+    summary: "批量绑定 2 项 · Claude Code",
   },
   {
     id: "act-5",
@@ -274,7 +268,7 @@ export const INITIAL_ACTIVITIES: ActivityEntry[] = [
     type: "approval",
     projectName: "seo-audit",
     profileSlugs: ["shopify-main", "gsc-main", "ga4-main"],
-    summary: "一次性批量批准并绑定 3 个凭证包（来源：Codex）",
+    summary: "批量绑定 3 项 · Codex",
   },
 ];
 
@@ -323,18 +317,17 @@ export const INITIAL_SETTINGS: VaultSettings = {
 export const MOCK_SCENARIOS: MockScenario[] = [
   {
     key: "finance-batch",
-    label: "财务项目 · 首次批量接入 (3 个凭证包)",
-    description: "模拟 Agent 一次申请 Shopify + GA4 + GSC，含临时 JSON 挂载",
+    label: "finance-report（3 凭证）",
+    description: "",
     projectName: "finance-report",
     projectPath: "D:\\CODING\\finance-report",
-    sourceLabel: "Claude Code · 批量请求",
+    sourceLabel: "Claude Code",
     isIncremental: false,
     items: [
       {
         slot: "shopify",
         requestedProfileId: "prof-shopify-main",
         category: "shopify",
-        reason: "拉取订单与退款流水",
         mappings: [
           { envVar: "SHOPIFY_DOMAIN", fieldKey: "domain", isFile: false },
           { envVar: "SHOPIFY_ADMIN_TOKEN", fieldKey: "admin_token", isFile: false },
@@ -344,7 +337,6 @@ export const MOCK_SCENARIOS: MockScenario[] = [
         slot: "ga4",
         requestedProfileId: "prof-ga4-main",
         category: "google",
-        reason: "核算各渠道转化与 ROI",
         mappings: [
           { envVar: "GA4_PROPERTY_ID", fieldKey: "property_id", isFile: false },
           {
@@ -358,7 +350,6 @@ export const MOCK_SCENARIOS: MockScenario[] = [
         slot: "gsc",
         requestedProfileId: "prof-gsc-main",
         category: "google",
-        reason: "自然流量贡献归因",
         mappings: [
           { envVar: "GSC_SITE_URL", fieldKey: "site_url", isFile: false },
           {
@@ -372,18 +363,17 @@ export const MOCK_SCENARIOS: MockScenario[] = [
   },
   {
     key: "seo-incremental",
-    label: "SEO 项目 · 增量新增 (1 个凭证包)",
-    description: "仅弹出新增的 OpenAI API 凭证，不动已有绑定",
+    label: "seo-audit（增量 +1）",
+    description: "",
     projectName: "seo-audit",
     projectPath: "D:\\CODING\\seo-audit",
-    sourceLabel: "Codex · 增量请求",
+    sourceLabel: "Codex",
     isIncremental: true,
     items: [
       {
         slot: "openai",
         requestedProfileId: "prof-openai-main",
         category: "ai",
-        reason: "批量生成 meta description 建议",
         mappings: [
           { envVar: "OPENAI_API_KEY", fieldKey: "api_key", isFile: false },
         ],
@@ -392,18 +382,17 @@ export const MOCK_SCENARIOS: MockScenario[] = [
   },
   {
     key: "billing-sensitive",
-    label: "账单对账 · 高敏凭证 (需生物识别)",
-    description: "请求标星的高敏 Stripe Key，演示强制二次验证提示",
+    label: "billing-sync（高敏）",
+    description: "",
     projectName: "billing-sync",
     projectPath: "D:\\CODING\\billing-sync",
-    sourceLabel: "Antigravity · 高敏请求",
+    sourceLabel: "Antigravity",
     isIncremental: false,
     items: [
       {
         slot: "stripe",
         requestedProfileId: "prof-stripe-prod",
         category: "ads",
-        reason: "核对生产结算单与手续费",
         mappings: [
           { envVar: "STRIPE_SECRET_KEY", fieldKey: "secret_key", isFile: false },
         ],

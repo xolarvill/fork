@@ -46,6 +46,32 @@ export async function invokeShowMainWindow(): Promise<void> {
   await invoke("show_main_window");
 }
 
+export async function minimizeCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow().minimize();
+}
+
+export async function toggleMaximizeCurrentWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const win = getCurrentWindow();
+  await win.toggleMaximize();
+  return win.isMaximized();
+}
+
+export async function closeCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow().close();
+}
+
+export async function isCurrentWindowMaximized(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  return getCurrentWindow().isMaximized();
+}
+
 export async function listenEvent<T>(
   eventName: string,
   handler: (payload: T) => void,

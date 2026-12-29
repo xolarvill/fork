@@ -52,17 +52,12 @@ export function ProjectsView({
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between border-b border-zinc-200/80 bg-white px-7 py-5">
-        <div>
-          <h1 className="text-[18px] font-semibold tracking-tight text-zinc-900">
-            项目绑定
-          </h1>
-          <p className="mt-0.5 text-[13px] text-zinc-500">
-            所有项目代码保持零适配。已批准的项目日常通过 <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[12px] text-zinc-700">fork run</code> 静默放行，不弹任何窗口。
-          </p>
-        </div>
+      <header className="flex items-center justify-between border-b border-zinc-200/80 bg-white px-7 pt-1 pb-4">
+        <h1 className="text-[18px] font-semibold tracking-tight text-zinc-900">
+          项目绑定
+        </h1>
         <Badge variant="outline" className="py-1 text-xs">
-          已绑定 {projects.length} 个项目
+          {projects.length} 个项目
         </Badge>
       </header>
 
@@ -70,10 +65,7 @@ export function ProjectsView({
         {projects.length === 0 ? (
           <Card className="flex flex-col items-center justify-center py-16 text-center">
             <FolderGit2 className="mb-2 h-8 w-8 text-zinc-300" />
-            <p className="text-sm font-medium text-zinc-700">暂无已绑定项目</p>
-            <p className="mt-1 text-xs text-zinc-400">
-              点击左下角「模拟 Agent 批量请求」体验一次完整授权流程。
-            </p>
+            <p className="text-sm font-medium text-zinc-500">暂无绑定项目</p>
           </Card>
         ) : (
           <div className="space-y-3.5">
@@ -158,11 +150,10 @@ export function ProjectsView({
                       <div className="flex items-center gap-2">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                         <span>
-                          已手动导出明文副本至{" "}
+                          本地 .env：{" "}
                           <code className="font-mono text-[11px]">
                             {proj.localEnvPath}
                           </code>
-                          ，AI Agent 与本地脚本可直接读取。
                         </span>
                       </div>
                       <Button
@@ -234,7 +225,6 @@ export function ProjectsView({
           setCopied(false);
         }}
         title={tomlModal ? `${tomlModal.name} · fork.toml` : ""}
-        description="无明文声明文件，可安心提交到 Git 仓库；换电脑配对后自动接通。"
         maxWidth="max-w-lg"
         footer={
           <>

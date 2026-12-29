@@ -267,8 +267,8 @@ export function ApprovalPopup({
         <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500">
           {request.projectPath}
         </p>
-        <p className="mt-1.5 text-[11px] text-zinc-500">
-          来源：<span className="font-medium text-zinc-700">{request.sourceLabel}</span> · 仅注入运行时，Agent 不可读明文
+        <p className="mt-1 text-[11px] text-zinc-500">
+          {request.sourceLabel}
         </p>
       </div>
 
@@ -412,7 +412,7 @@ export function ApprovalPopup({
           >
             <span className="flex items-center gap-1.5">
               <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
-              预览生成的 fork.toml（零明文）
+              fork.toml
             </span>
             {showToml ? (
               <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
@@ -433,7 +433,7 @@ export function ApprovalPopup({
         <div className="shrink-0 border-t border-emerald-100 bg-emerald-50/90 px-4 py-2 text-center text-xs font-medium text-emerald-800">
           <span className="inline-flex items-center gap-1.5">
             <Fingerprint className="h-3.5 w-3.5 animate-pulse" />
-            正在模拟 Windows Hello 一次性解锁并批量授权...
+            Windows Hello 验证中...
           </span>
         </div>
       )}
@@ -470,14 +470,7 @@ export function ApprovalPopup({
             </Button>
           </div>
         </div>
-        <div className="mt-2 flex items-center justify-between text-[10px] text-zinc-400">
-          <span>
-            {needsBiometric
-              ? hasHighSensitivity && !vaultLocked
-                ? "含高敏凭证，将触发一次生物识别"
-                : "仅需 1 次指纹，同时完成解锁与批量绑定"
-              : "会话已解锁，本次点击无需再按指纹"}
-          </span>
+        <div className="mt-1.5 flex items-center justify-end text-[10px] text-zinc-400">
           <span className="font-mono">Esc / Enter</span>
         </div>
       </div>

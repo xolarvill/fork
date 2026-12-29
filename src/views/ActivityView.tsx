@@ -50,18 +50,13 @@ export function ActivityView({ activities }: { activities: ActivityEntry[] }) {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between border-b border-zinc-200/80 bg-white px-7 py-5">
-        <div>
-          <h1 className="text-[18px] font-semibold tracking-tight text-zinc-900">
-            活动日志
-          </h1>
-          <p className="mt-0.5 text-[13px] text-zinc-500">
-            本机只读审计轨迹，记录每一次授权、静默运行与明文输出拦截。
-          </p>
-        </div>
+      <header className="flex items-center justify-between border-b border-zinc-200/80 bg-white px-7 pt-1 pb-4">
+        <h1 className="text-[18px] font-semibold tracking-tight text-zinc-900">
+          活动日志
+        </h1>
         <Badge variant="amber" className="py-1 text-xs">
           <EyeOff className="h-3 w-3" />
-          已累计拦截 {redactionTotal} 处明文输出
+          已拦截 {redactionTotal} 处明文
         </Badge>
       </header>
 

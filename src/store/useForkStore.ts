@@ -24,7 +24,7 @@ import type {
   VaultSettings,
 } from "@/types/fork";
 
-const STORAGE_KEY = "fork.mvp.state.v1";
+const STORAGE_KEY = "fork.mvp.state.v2";
 
 interface PersistedState {
   profiles: SecretProfile[];
@@ -287,7 +287,7 @@ export function useForkStore() {
       await invokeSetVaultLocked(locked);
       showToast(
         locked ? "金库已锁定" : "金库已解锁",
-        locked ? "下次新项目请求时将提示生物识别" : "会话已恢复，已绑定项目将静默放行",
+        undefined,
         locked ? "amber" : "emerald",
       );
     },
@@ -423,7 +423,7 @@ export function useForkStore() {
       ]);
 
       showToast(
-        redacted ? "静默运行完成 · 已拦截明文输出" : "静默运行完成（0 弹窗）",
+        redacted ? "已运行 · 拦截 1 处明文" : "已运行",
         `${proj.name} · ${slugs.join(", ")}`,
         redacted ? "amber" : "emerald",
       );
@@ -465,8 +465,8 @@ export function useForkStore() {
         ...prev,
       ]);
       showToast(
-        exporting ? "已导出临时 .env 副本" : "已清理本地 .env 副本",
-        exporting ? "注意：明文文件可被本地脚本读取，用完请及时回收" : proj.path,
+        exporting ? "已导出 .env" : "已清理 .env",
+        proj.path,
         exporting ? "amber" : "emerald",
       );
     },
@@ -498,7 +498,7 @@ export function useForkStore() {
     setSkillClients(INITIAL_SKILL_CLIENTS);
     setVaultLockedState(false);
     void invokeSetVaultLocked(false);
-    showToast("演示数据已重置", "已恢复默认凭证包、项目与日志", "neutral");
+    showToast("已重置演示数据", undefined, "neutral");
   }, [showToast]);
 
   return {

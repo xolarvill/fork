@@ -21,6 +21,8 @@
         "center": true,
         "visible": true,
         "resizable": true,
+        "decorations": false,
+        "shadow": true,
         "backgroundColor": "#FAFAFA"
       },
       {
