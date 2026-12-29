@@ -1,0 +1,139 @@
+export type SecretFieldKind = "text" | "secret" | "file";
+
+export type ProfileCategory = "shopify" | "google" | "ai" | "ads" | "custom";
+
+export interface SecretField {
+  key: string;
+  label: string;
+  kind: SecretFieldKind;
+  value: string;
+  fileName?: string;
+}
+
+export interface SecretProfile {
+  id: string;
+  slug: string;
+  name: string;
+  category: ProfileCategory;
+  description?: string;
+  fields: SecretField[];
+  highSensitivity: boolean;
+  updatedAt: string;
+  version: number;
+}
+
+export interface ProfileEnvMapping {
+  envVar: string;
+  fieldKey: string;
+  isFile: boolean;
+}
+
+export interface ProjectProfileBinding {
+  slot: string;
+  profileId: string;
+  mappings: ProfileEnvMapping[];
+}
+
+export interface ProjectBinding {
+  id: string;
+  name: string;
+  path: string;
+  status: "active" | "paused";
+  bindings: ProjectProfileBinding[];
+  hasLocalEnvCopy: boolean;
+  localEnvPath?: string;
+  lastUsedAt: string;
+  approvedAt: string;
+}
+
+export interface ApprovalProfileRequest {
+  slot: string;
+  requestedProfileId: string;
+  category: ProfileCategory;
+  reason?: string;
+  mappings: ProfileEnvMapping[];
+}
+
+export interface ApprovalRequest {
+  id: string;
+  scenarioKey: string;
+  projectName: string;
+  projectPath: string;
+  sourceLabel: string;
+  isIncremental: boolean;
+  items: ApprovalProfileRequest[];
+  requestedAt: string;
+  /** Snapshot of available profiles passed to the floating popup window. */
+  availableProfiles: SecretProfile[];
+}
+
+export type ApprovalDecision = "approve_bind" | "allow_once" | "reject";
+
+export interface ApprovalSelection {
+  slot: string;
+  profileId: string;
+  mappings: ProfileEnvMapping[];
+}
+
+export interface ApprovalResolution {
+  requestId: string;
+  decision: ApprovalDecision;
+  projectName: string;
+  projectPath: string;
+  sourceLabel: string;
+  isIncremental: boolean;
+  selected: ApprovalSelection[];
+  unlockedDuringApproval: boolean;
+  resolvedAt: string;
+}
+
+export type ActivityType =
+  | "approval"
+  | "once"
+  | "rejected"
+  | "silent_run"
+  | "redaction"
+  | "env_export"
+  | "env_cleanup"
+  | "vault";
+
+export interface ActivityEntry {
+  id: string;
+  timestamp: string;
+  type: ActivityType;
+  projectName?: string;
+  profileSlugs: string[];
+  summary: string;
+  redactionCount?: number;
+}
+
+export type AutoLockPolicy = "screen_lock" | "4h" | "8h" | "24h" | "manual";
+
+export interface SkillClient {
+  id: string;
+  name: string;
+  subtitle: string;
+  skillPath: string;
+  detected: boolean;
+  installed: boolean;
+}
+
+export interface VaultSettings {
+  autoLockPolicy: AutoLockPolicy;
+  biometricEnabled: boolean;
+  launchAtLogin: boolean;
+  closeToTray: boolean;
+}
+
+export type NavTab = "vault" | "projects" | "activity" | "settings";
+
+export interface MockScenario {
+  key: string;
+  label: string;
+  description: string;
+  projectName: string;
+  projectPath: string;
+  sourceLabel: string;
+  isIncremental: boolean;
+  items: ApprovalProfileRequest[];
+}
