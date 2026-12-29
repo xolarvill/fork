@@ -1,0 +1,285 @@
+use std::sync::Mutex;
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
+};
+
+pub struct AppState {
+    pub vault_locked: Mutex<bool>,
+    pub pending_approval: Mutex<Option<serde_json::Value>>,
+    pub toggle_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+}
+
+fn lock_menu_label(locked: bool) -> &'static str {
+    if locked {
+        "解锁金库"
+    } else {
+        "锁定金库"
+    }
+}
+
+fn update_tray_lock_label(state: &State<'_, AppState>, locked: bool) {
+    if let Ok(guard) = state.toggle_lock_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(lock_menu_label(locked));
+        }
+    }
+}
+
+fn focus_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn position_approval_bottom_right(window: &tauri::WebviewWindow) {
+    if let Ok(Some(monitor)) = window.primary_monitor() {
+        let work_size = monitor.size();
+        let monitor_pos = monitor.position();
+        let scale = monitor.scale_factor();
+
+        let margin_right = (16.0 * scale) as i32;
+        let margin_bottom = (56.0 * scale) as i32;
+
+        let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize {
+            width: (440.0 * scale) as u32,
+            height: (540.0 * scale) as u32,
+        });
+
+        let x = monitor_pos.x + (work_size.width as i32) - (win_size.width as i32) - margin_right;
+        let y = monitor_pos.y + (work_size.height as i32) - (win_size.height as i32) - margin_bottom;
+
+        let _ = window.set_position(PhysicalPosition::new(x.max(monitor_pos.x), y.max(monitor_pos.y)));
+    }
+}
+
+#[tauri::command]
+fn open_approval_popup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: serde_json::Value,
+) -> Result<(), String> {
+    {
+        let mut pending = state
+            .pending_approval
+            .lock()
+            .map_err(|e| format!("state lock error: {e}"))?;
+        *pending = Some(request.clone());
+    }
+
+    if let Some(window) = app.get_webview_window("approval") {
+        position_approval_bottom_right(&window);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+
+    app.emit("approval:updated", request)
+        .map_err(|e| format!("emit error: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_pending_approval(state: State<'_, AppState>) -> Result<Option<serde_json::Value>, String> {
+    let pending = state
+        .pending_approval
+        .lock()
+        .map_err(|e| format!("state lock error: {e}"))?;
+    Ok(pending.clone())
+}
+
+#[tauri::command]
+fn resolve_approval(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    resolution: serde_json::Value,
+) -> Result<(), String> {
+    {
+        let mut pending = state
+            .pending_approval
+            .lock()
+            .map_err(|e| format!("state lock error: {e}"))?;
+        *pending = None;
+    }
+
+    let unlocked_during = resolution
+        .get("unlockedDuringApproval")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    if unlocked_during {
+        {
+            let mut locked = state
+                .vault_locked
+                .lock()
+                .map_err(|e| format!("state lock error: {e}"))?;
+            *locked = false;
+        }
+        update_tray_lock_label(&state, false);
+        let _ = app.emit("vault:lock-changed", false);
+    }
+
+    if let Some(window) = app.get_webview_window("approval") {
+        let _ = window.hide();
+    }
+
+    app.emit("approval:resolved", resolution)
+        .map_err(|e| format!("emit error: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_vault_locked(state: State<'_, AppState>) -> Result<bool, String> {
+    let locked = state
+        .vault_locked
+        .lock()
+        .map_err(|e| format!("state lock error: {e}"))?;
+    Ok(*locked)
+}
+
+#[tauri::command]
+fn set_vault_locked(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    locked: bool,
+) -> Result<(), String> {
+    {
+        let mut guard = state
+            .vault_locked
+            .lock()
+            .map_err(|e| format!("state lock error: {e}"))?;
+        *guard = locked;
+    }
+    update_tray_lock_label(&state, locked);
+    app.emit("vault:lock-changed", locked)
+        .map_err(|e| format!("emit error: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle) -> Result<(), String> {
+    focus_main_window(&app);
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(AppState {
+            vault_locked: Mutex::new(false),
+            pending_approval: Mutex::new(None),
+            toggle_lock_item: Mutex::new(None),
+        })
+        .setup(|app| {
+            let show_item = MenuItem::with_id(app, "show", "打开 Fork", true, None::<&str>)?;
+            let mock_item = MenuItem::with_id(
+                app,
+                "mock_request",
+                "模拟 Agent 批量请求",
+                true,
+                None::<&str>,
+            )?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let toggle_lock_item = MenuItem::with_id(
+                app,
+                "toggle_lock",
+                lock_menu_label(false),
+                true,
+                None::<&str>,
+            )?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出 Fork", true, None::<&str>)?;
+
+            {
+                let state = app.state::<AppState>();
+                if let Ok(mut guard) = state.toggle_lock_item.lock() {
+                    *guard = Some(toggle_lock_item.clone());
+                };
+            }
+
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &show_item,
+                    &mock_item,
+                    &sep1,
+                    &toggle_lock_item,
+                    &sep2,
+                    &quit_item,
+                ],
+            )?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("fork-tray")
+                .menu(&menu)
+                .tooltip("Fork — 本地凭证网关（常驻运行中）")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => focus_main_window(app),
+                    "mock_request" => {
+                        let _ = app.emit("tray:trigger-mock-request", "finance-batch");
+                    }
+                    "toggle_lock" => {
+                        let state = app.state::<AppState>();
+                        let next_locked = {
+                            if let Ok(mut guard) = state.vault_locked.lock() {
+                                *guard = !*guard;
+                                *guard
+                            } else {
+                                return;
+                            }
+                        };
+                        update_tray_lock_label(&state, next_locked);
+                        let _ = app.emit("vault:lock-changed", next_locked);
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        focus_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+
+            tray_builder.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                match window.label() {
+                    "main" => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    "approval" => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_approval_popup,
+            get_pending_approval,
+            resolve_approval,
+            get_vault_locked,
+            set_vault_locked,
+            show_main_window,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Fork application");
+}
