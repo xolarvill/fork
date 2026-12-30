@@ -109,6 +109,8 @@ export interface ActivityEntry {
 
 export type AutoLockPolicy = "screen_lock" | "4h" | "8h" | "24h" | "manual";
 
+export type TrayIconStyle = "glyph" | "cutout";
+
 export interface SkillClient {
   id: string;
   name: string;
@@ -123,6 +125,7 @@ export interface VaultSettings {
   biometricEnabled: boolean;
   launchAtLogin: boolean;
   closeToTray: boolean;
+  trayIconStyle: TrayIconStyle;
 }
 
 export type NavTab = "vault" | "projects" | "activity" | "settings";

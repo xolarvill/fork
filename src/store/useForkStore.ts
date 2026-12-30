@@ -10,6 +10,7 @@ import {
 import {
   invokeGetVaultLocked,
   invokeOpenApprovalPopup,
+  invokeSetTrayIconStyle,
   invokeSetVaultLocked,
   isTauriRuntime,
   listenEvent,
@@ -44,7 +45,7 @@ function loadState(): PersistedState {
           profiles: parsed.profiles,
           projects: parsed.projects,
           activities: parsed.activities ?? INITIAL_ACTIVITIES,
-          settings: parsed.settings ?? INITIAL_SETTINGS,
+          settings: { ...INITIAL_SETTINGS, ...(parsed.settings ?? {}) },
           skillClients: parsed.skillClients ?? INITIAL_SKILL_CLIENTS,
         };
       }
@@ -107,6 +108,10 @@ export function useForkStore() {
       // Ignore quota errors in MVP
     }
   }, [profiles, projects, activities, settings, skillClients]);
+
+  useEffect(() => {
+    void invokeSetTrayIconStyle(settings.trayIconStyle);
+  }, [settings.trayIconStyle]);
 
   const applyResolution = useCallback(
     (res: ApprovalResolution) => {

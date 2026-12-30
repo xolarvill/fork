@@ -11,7 +11,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, Switch } from "@/components/ui/primitives";
 import { SKILL_MD_PREVIEW } from "@/data/mockSeed";
-import type { AutoLockPolicy, SkillClient, VaultSettings } from "@/types/fork";
+import { isMacOS } from "@/lib/tauriBridge";
+import { cn } from "@/lib/utils";
+import type {
+  AutoLockPolicy,
+  SkillClient,
+  TrayIconStyle,
+  VaultSettings,
+} from "@/types/fork";
 
 interface SettingsViewProps {
   settings: VaultSettings;
@@ -29,6 +36,38 @@ const LOCK_OPTIONS: { value: AutoLockPolicy; label: string }[] = [
   { value: "manual", label: "仅手动" },
 ];
 
+const TRAY_ICON_OPTIONS: { value: TrayIconStyle; label: string }[] = [
+  { value: "glyph", label: "纯图标" },
+  { value: "cutout", label: "实框镂空" },
+];
+
+function MiniForkGlyph({ cutout }: { cutout: boolean }) {
+  const forkPath =
+    "M-5.1 -10C-5.1 -10.9 -3.2 -10.9 -3.2 -10V-3.1C-3.2 -1.9 -0.95 -1.9 -0.95 -3.1V-10.2C-0.95 -11.1 0.95 -11.1 0.95 -10.2V-3.1C0.95 -1.9 3.2 -1.9 3.2 -3.1V-10C3.2 -10.9 5.1 -10.9 5.1 -10V-1.2C5.1 1.7 2.5 2.4 1.35 3.1C1.1 4.7 1.8 7.2 1.7 8.9C1.55 11.0 -1.55 11.0 -1.7 8.9C-1.8 7.2 -1.1 4.7 -1.35 3.1C-2.5 2.4 -5.1 1.7 -5.1 -1.2V-10Z";
+
+  if (!cutout) {
+    return (
+      <svg width="20" height="20" viewBox="-12 -13 24 26" className="shrink-0" aria-hidden="true">
+        <path d={forkPath} fill="#FFFFFF" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" className="shrink-0" aria-hidden="true">
+      <defs>
+        <mask id="fork-cutout-mask">
+          <rect width="24" height="24" rx="5.5" fill="#FFFFFF" />
+          <g transform="translate(12 12.1) scale(0.76)">
+            <path d={forkPath} fill="#000000" />
+          </g>
+        </mask>
+      </defs>
+      <rect width="24" height="24" rx="5.5" fill="#FFFFFF" mask="url(#fork-cutout-mask)" />
+    </svg>
+  );
+}
+
 export function SettingsView({
   settings,
   skillClients,
@@ -37,6 +76,7 @@ export function SettingsView({
   onResetDemo,
 }: SettingsViewProps) {
   const [showSkillMd, setShowSkillMd] = useState(false);
+  const mac = isMacOS();
 
   return (
     <div className="flex h-full flex-col">
@@ -75,7 +115,9 @@ export function SettingsView({
             <div className="flex items-center justify-between gap-4 px-5 py-3">
               <div className="flex items-center gap-2">
                 <Fingerprint className="h-4 w-4 text-zinc-500" />
-                <span className="text-[13px] text-zinc-800">Windows Hello</span>
+                <span className="text-[13px] text-zinc-800">
+                  {mac ? "Touch ID" : "Windows Hello"}
+                </span>
                 <Badge variant="outline">模拟</Badge>
               </div>
               <Switch
@@ -109,6 +151,39 @@ export function SettingsView({
                   onChangeSettings({ ...settings, closeToTray: v })
                 }
               />
+            </div>
+            <div className="flex items-center justify-between gap-4 px-5 py-3">
+              <span className="text-[13px] text-zinc-800">
+                {mac ? "菜单栏图标" : "托盘图标"}
+              </span>
+              <div className="flex items-center gap-2">
+                {TRAY_ICON_OPTIONS.map((opt) => {
+                  const active = settings.trayIconStyle === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        onChangeSettings({
+                          ...settings,
+                          trayIconStyle: opt.value,
+                        })
+                      }
+                      className={cn(
+                        "flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer",
+                        active
+                          ? "border-zinc-900 bg-white text-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                          : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 hover:bg-white hover:text-zinc-900",
+                      )}
+                    >
+                      <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-800">
+                        <MiniForkGlyph cutout={opt.value === "cutout"} />
+                      </span>
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </Card>
 

@@ -312,6 +312,7 @@ export const INITIAL_SETTINGS: VaultSettings = {
   biometricEnabled: true,
   launchAtLogin: true,
   closeToTray: true,
+  trayIconStyle: "glyph",
 };
 
 export const MOCK_SCENARIOS: MockScenario[] = [

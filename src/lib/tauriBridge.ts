@@ -1,4 +1,4 @@
-import type { ApprovalRequest, ApprovalResolution } from "@/types/fork";
+import type { ApprovalRequest, ApprovalResolution, TrayIconStyle } from "@/types/fork";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -49,6 +49,12 @@ export async function invokeShowMainWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("show_main_window");
+}
+
+export async function invokeSetTrayIconStyle(style: TrayIconStyle): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("set_tray_icon_style", { style });
 }
 
 export async function minimizeCurrentWindow(): Promise<void> {

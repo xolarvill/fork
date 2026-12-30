@@ -221,6 +221,42 @@ fn set_vault_locked(
     Ok(())
 }
 
+fn load_tray_icon(style: &str) -> tauri::Result<tauri::image::Image<'static>> {
+    #[cfg(target_os = "macos")]
+    let bytes: &[u8] = if style == "cutout" {
+        include_bytes!("../icons/tray-template-cutout.png")
+    } else {
+        include_bytes!("../icons/tray-template.png")
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let bytes: &[u8] = if style == "cutout" {
+        include_bytes!("../icons/tray-windows-cutout.png")
+    } else {
+        include_bytes!("../icons/tray-windows.png")
+    };
+
+    tauri::image::Image::from_bytes(bytes)
+}
+
+#[tauri::command]
+fn set_tray_icon_style(app: AppHandle, style: String) -> Result<(), String> {
+    let tray = app
+        .tray_by_id("fork-tray")
+        .ok_or_else(|| "tray icon not found".to_string())?;
+    let icon = load_tray_icon(&style).map_err(|e| format!("failed to load tray icon: {e}"))?;
+
+    #[cfg(target_os = "macos")]
+    tray.set_icon_templated(Some(icon))
+        .map_err(|e| format!("failed to set tray icon: {e}"))?;
+
+    #[cfg(not(target_os = "macos"))]
+    tray.set_icon(Some(icon))
+        .map_err(|e| format!("failed to set tray icon: {e}"))?;
+
+    Ok(())
+}
+
 #[tauri::command]
 fn show_main_window(app: AppHandle) -> Result<(), String> {
     focus_main_window(&app);
@@ -341,15 +377,13 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             {
-                let tray_icon =
-                    tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?;
+                let tray_icon = load_tray_icon("glyph")?;
                 tray_builder = tray_builder.icon_templated(tray_icon);
             }
 
             #[cfg(not(target_os = "macos"))]
             {
-                let tray_icon =
-                    tauri::image::Image::from_bytes(include_bytes!("../icons/tray-windows.png"))?;
+                let tray_icon = load_tray_icon("glyph")?;
                 tray_builder = tray_builder.icon(tray_icon);
             }
 
@@ -383,6 +417,7 @@ pub fn run() {
             resolve_approval,
             get_vault_locked,
             set_vault_locked,
+            set_tray_icon_style,
             show_main_window,
         ])
         .build(tauri::generate_context!())
