@@ -1,7 +1,9 @@
 use std::sync::Mutex;
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
 };
 
@@ -32,6 +34,58 @@ fn focus_main_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_rounded_corners(ns_window_ptr: *mut std::ffi::c_void, radius: f64) {
+    use objc2_app_kit::{NSColor, NSWindow};
+    use objc2_quartz_core::kCACornerCurveContinuous;
+
+    if ns_window_ptr.is_null() {
+        return;
+    }
+    // SAFETY: Tauri returns a valid NSWindow pointer on macOS for live windows.
+    let ns_window = unsafe { &*(ns_window_ptr as *const NSWindow) };
+    ns_window.setOpaque(false);
+    ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
+    if let Some(content_view) = ns_window.contentView() {
+        content_view.setWantsLayer(true);
+        if let Some(layer) = content_view.layer() {
+            layer.setCornerRadius(radius);
+            layer.setMasksToBounds(true);
+            unsafe {
+                layer.setCornerCurve(kCACornerCurveContinuous);
+            }
+        }
+    }
+    ns_window.invalidateShadow();
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_rounded_corners(hwnd: *mut std::ffi::c_void, rounded: bool) {
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWCP_ROUND: u32 = 2;
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut std::ffi::c_void,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    let pref = if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&pref as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
     }
 }
 
@@ -75,6 +129,14 @@ fn open_approval_popup(
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        if let Ok(ptr) = window.ns_window() {
+            apply_macos_rounded_corners(ptr, 16.0);
+        }
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = window.hwnd() {
+            apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, true);
+        }
     }
 
     app.emit("approval:updated", request)
@@ -174,6 +236,29 @@ pub fn run() {
             toggle_lock_item: Mutex::new(None),
         })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                if let Some(approval_win) = app.get_webview_window("approval") {
+                    if let Ok(ptr) = approval_win.ns_window() {
+                        apply_macos_rounded_corners(ptr, 16.0);
+                    }
+                }
+            }
+
+            #[cfg(target_os = "windows")]
+            {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    if let Ok(hwnd) = main_win.hwnd() {
+                        apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, true);
+                    }
+                }
+                if let Some(approval_win) = app.get_webview_window("approval") {
+                    if let Ok(hwnd) = approval_win.hwnd() {
+                        apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, true);
+                    }
+                }
+            }
+
             let show_item = MenuItem::with_id(app, "show", "打开 Fork", true, None::<&str>)?;
             let mock_item = MenuItem::with_id(
                 app,
@@ -215,7 +300,7 @@ pub fn run() {
             let mut tray_builder = TrayIconBuilder::with_id("fork-tray")
                 .menu(&menu)
                 .tooltip("Fork — 本地凭证网关（常驻运行中）")
-                .show_menu_on_left_click(false)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => focus_main_window(app),
                     "mock_request" => {
@@ -238,8 +323,11 @@ pub fn run() {
                         app.exit(0);
                     }
                     _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
+                });
+
+            #[cfg(not(target_os = "macos"))]
+            {
+                tray_builder = tray_builder.on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -249,28 +337,45 @@ pub fn run() {
                         focus_main_window(tray.app_handle());
                     }
                 });
+            }
 
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
+            #[cfg(target_os = "macos")]
+            {
+                let tray_icon =
+                    tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?;
+                tray_builder = tray_builder.icon_templated(tray_icon);
+            }
+
+            #[cfg(not(target_os = "macos"))]
+            {
+                let tray_icon =
+                    tauri::image::Image::from_bytes(include_bytes!("../icons/tray-windows.png"))?;
+                tray_builder = tray_builder.icon(tray_icon);
             }
 
             tray_builder.build(app)?;
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                match window.label() {
-                    "main" => {
-                        api.prevent_close();
-                        let _ = window.hide();
-                    }
-                    "approval" => {
-                        api.prevent_close();
-                        let _ = window.hide();
-                    }
-                    _ => {}
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => match window.label() {
+                "main" => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                "approval" => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                _ => {}
+            },
+            #[cfg(target_os = "windows")]
+            WindowEvent::Resized(_) if window.label() == "main" => {
+                let rounded = !window.is_maximized().unwrap_or(false);
+                if let Ok(hwnd) = window.hwnd() {
+                    apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, rounded);
                 }
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             open_approval_popup,
@@ -280,6 +385,18 @@ pub fn run() {
             set_vault_locked,
             show_main_window,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Fork application");
+        .build(tauri::generate_context!())
+        .expect("error while building Fork application")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                focus_main_window(app_handle);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app_handle, event);
+        });
 }

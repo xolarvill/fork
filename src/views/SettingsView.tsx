@@ -47,7 +47,7 @@ export function SettingsView({
       </header>
 
       <div className="flex-1 overflow-y-auto px-7 py-5">
-        <div className="max-w-3xl space-y-5">
+        <div className="space-y-5">
           {/* Security */}
           <Card className="divide-y divide-zinc-100">
             <div className="px-5 py-3">

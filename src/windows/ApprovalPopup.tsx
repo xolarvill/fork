@@ -19,6 +19,7 @@ import {
   invokeGetPendingApproval,
   invokeGetVaultLocked,
   invokeResolveApproval,
+  isMacOS,
   isTauriRuntime,
   listenEvent,
 } from "@/lib/tauriBridge";
@@ -209,7 +210,10 @@ export function ApprovalPopup({
         "flex flex-col overflow-hidden bg-white text-zinc-900",
         inlineRequest
           ? "h-[540px] w-[440px] rounded-2xl border border-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.16)]"
-          : "h-screen w-screen border border-zinc-200",
+          : cn(
+              "h-screen w-screen border border-zinc-200",
+              isMacOS() ? "rounded-2xl" : "rounded-[8px]",
+            ),
       )}
     >
       {/* Draggable header */}

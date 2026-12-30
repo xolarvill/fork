@@ -18,6 +18,7 @@ import { MOCK_SCENARIOS } from "@/data/mockSeed";
 import {
   closeCurrentWindow,
   isCurrentWindowMaximized,
+  isMacOS,
   isTauriRuntime,
   minimizeCurrentWindow,
   toggleMaximizeCurrentWindow,
@@ -78,20 +79,34 @@ export function MainApp() {
     manual: "手动锁定",
   };
 
+  const mac = isMacOS();
+
   return (
     <div
       className={cn(
         "flex h-screen w-screen overflow-hidden bg-[#FAFAFA] text-zinc-900",
-        !maximized && "border border-zinc-200/90",
+        !mac && !maximized && "rounded-[8px] border border-zinc-200/90",
       )}
     >
       {/* Minimalist Light Sidebar */}
       <aside className="flex w-[224px] shrink-0 flex-col border-r border-zinc-200/90 bg-[#F5F5F7]">
+        {/* Native macOS traffic light drag space */}
+        {mac && (
+          <div
+            data-tauri-drag-region
+            onDoubleClick={() => void handleToggleMaximize()}
+            className="h-9 shrink-0 select-none"
+          />
+        )}
+
         {/* Draggable Brand Header */}
         <div
           data-tauri-drag-region
           onDoubleClick={() => void handleToggleMaximize()}
-          className="flex h-12 shrink-0 items-center gap-2.5 px-4 select-none"
+          className={cn(
+            "flex shrink-0 items-center gap-2.5 px-4 select-none",
+            mac ? "h-10" : "h-12",
+          )}
         >
           <div
             data-tauri-drag-region
@@ -211,45 +226,50 @@ export function MainApp() {
 
       {/* Main Content with Seamless Top Drag Bar & Window Controls */}
       <main className="relative flex min-w-0 flex-1 flex-col bg-[#FAFAFA]">
-        {/* Frameless window drag strip + native-style light controls */}
+        {/* Frameless window drag strip (+ Windows-only light controls) */}
         <div
           data-tauri-drag-region
           onDoubleClick={() => void handleToggleMaximize()}
-          className="flex h-8 shrink-0 items-center justify-end bg-white select-none"
+          className={cn(
+            "flex shrink-0 items-center justify-end bg-white select-none",
+            mac ? "h-4" : "h-8",
+          )}
         >
-          <div className="flex h-full items-stretch">
-            <button
-              type="button"
-              onClick={() => void minimizeCurrentWindow()}
-              className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-              aria-label="最小化"
-              title="最小化"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleToggleMaximize()}
-              className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-              aria-label={maximized ? "还原" : "最大化"}
-              title={maximized ? "还原" : "最大化"}
-            >
-              {maximized ? (
-                <Copy className="h-3 w-3 rotate-90" />
-              ) : (
-                <Square className="h-3 w-3" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => void closeCurrentWindow()}
-              className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-rose-500 hover:text-white cursor-pointer"
-              aria-label="隐藏到托盘"
-              title="隐藏到托盘"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          {!mac && (
+            <div className="flex h-full items-stretch">
+              <button
+                type="button"
+                onClick={() => void minimizeCurrentWindow()}
+                className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+                aria-label="最小化"
+                title="最小化"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleMaximize()}
+                className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+                aria-label={maximized ? "还原" : "最大化"}
+                title={maximized ? "还原" : "最大化"}
+              >
+                {maximized ? (
+                  <Copy className="h-3 w-3 rotate-90" />
+                ) : (
+                  <Square className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void closeCurrentWindow()}
+                className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-rose-500 hover:text-white cursor-pointer"
+                aria-label="隐藏到托盘"
+                title="隐藏到托盘"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col">
