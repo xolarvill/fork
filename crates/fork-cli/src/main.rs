@@ -274,8 +274,8 @@ fn main() -> ExitCode {
                     println!("{}", serde_json::to_string_pretty(&data).unwrap());
                 } else {
                     println!(
-                        "Fork: initialized={} locked={} biometric={}",
-                        data.initialized, data.locked, data.biometric_enrolled
+                        "Fork v{}: initialized={} locked={} biometric={}",
+                        data.app_version, data.initialized, data.locked, data.biometric_enrolled
                     );
                     println!("Data: {}", data.data_dir);
                     println!("IPC:  {}", data.ipc_endpoint);

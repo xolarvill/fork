@@ -206,6 +206,8 @@ pub struct VaultSettings {
     pub close_to_tray: bool,
     #[serde(default)]
     pub tray_icon_style: TrayIconStyle,
+    #[serde(default)]
+    pub developer_mode: bool,
 }
 
 impl Default for VaultSettings {
@@ -216,6 +218,7 @@ impl Default for VaultSettings {
             launch_at_login: true,
             close_to_tray: true,
             tray_icon_style: TrayIconStyle::Glyph,
+            developer_mode: false,
         }
     }
 }
@@ -240,6 +243,8 @@ pub struct VaultStatus {
     pub biometric_enrolled: bool,
     pub data_dir: String,
     pub ipc_endpoint: String,
+    #[serde(default)]
+    pub app_version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

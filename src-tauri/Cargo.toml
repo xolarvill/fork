@@ -1,9 +1,9 @@
 [package]
 name = "fork-desktop"
-version = "0.1.0"
+version.workspace = true
+edition.workspace = true
 description = "A 24/7 local secret gateway for you and your AI agents."
 authors = ["Fork Contributors"]
-edition = "2021"
 
 [lib]
 name = "fork_lib"

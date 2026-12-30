@@ -9,7 +9,7 @@ use crate::error::ForkError;
 use crate::models::{
     new_id, now_iso, ActivityEntry, ActivityType, CatalogProfile, ProfileCategory, ProjectBinding,
     ProjectProfileBinding, ProjectStatus, SecretField, SecretFieldKind, SecretFieldMeta,
-    SecretProfile, VaultSettings,
+    SecretProfile, VaultSettings, VaultStatus,
 };
 
 const META_WRAPPED_VMK: &str = "wrapped_vmk_passphrase";
@@ -148,6 +148,71 @@ impl VaultStore {
         };
         let record: WrappedKeyRecord = serde_json::from_str(&json)?;
         unwrap_vault_key(&record, passphrase)
+    }
+
+    /// Re-wraps the existing VMK with a new passphrase + fresh Argon2id salt.
+    /// Profiles and DPAPI/Keychain seals remain valid without re-encrypting every record.
+    pub fn change_passphrase(
+        &self,
+        current_passphrase: &str,
+        new_passphrase: &str,
+    ) -> Result<VaultKey, ForkError> {
+        if new_passphrase.chars().count() < 8 {
+            return Err(ForkError::Manifest(
+                "新主密码至少需要 8 位字符".to_string(),
+            ));
+        }
+        let vmk = self.unlock_with_passphrase(current_passphrase)?;
+        let record = wrap_vault_key(&vmk, new_passphrase)?;
+        let json = serde_json::to_string(&record)?;
+        self.conn.execute(
+            "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![META_WRAPPED_VMK, json],
+        )?;
+        Ok(vmk)
+    }
+
+    /// Exports a strictly secret-free diagnostic bundle for troubleshooting / bug reports.
+    pub fn export_diagnostics_log(&self, status: &VaultStatus) -> Result<PathBuf, ForkError> {
+        let logs_dir = self.data_dir.join("logs");
+        fs::create_dir_all(&logs_dir)?;
+
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let out_path = logs_dir.join(format!("fork-diagnostics-{stamp}.json"));
+
+        let catalog = self.list_catalog()?;
+        let settings = self.get_settings()?;
+        let projects = self.list_projects()?;
+        let project_summary: Vec<serde_json::Value> = projects
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "name": p.name,
+                    "status": p.status,
+                    "bindingCount": p.bindings.len(),
+                    "hasLocalEnvCopy": p.has_local_env_copy,
+                    "lastUsedAt": p.last_used_at,
+                    "approvedAt": p.approved_at,
+                })
+            })
+            .collect();
+        let activities = self.list_activities(500)?;
+
+        let bundle = serde_json::json!({
+            "exportedAt": now_iso(),
+            "appVersion": status.app_version,
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "vaultStatus": status,
+            "settings": settings,
+            "profileCatalog": catalog,
+            "projectSummary": project_summary,
+            "activities": activities,
+        });
+
+        fs::write(&out_path, serde_json::to_vec_pretty(&bundle)?)?;
+        Ok(out_path)
     }
 
     pub fn save_os_wrapped_vmk(&self, blob: &[u8]) -> Result<(), ForkError> {
@@ -837,6 +902,101 @@ mod tests {
 
         let list = store.list_profiles(&unlocked).unwrap();
         assert_eq!(list[0].fields[0].value, "shpat_super_secret_123456");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn change_passphrase_rewraps_vmk_and_preserves_profiles() {
+        let dir = std::env::temp_dir().join(format!("fork-core-pw-{}", uuid::Uuid::new_v4()));
+        let store = VaultStore::open(&dir).unwrap();
+        let vmk = store.initialize("initial-passphrase-1").unwrap();
+
+        let prof = SecretProfile {
+            id: "prof-pw".into(),
+            slug: "meta-ads-main".into(),
+            name: "Meta Ads".into(),
+            category: ProfileCategory::Meta,
+            description: None,
+            fields: vec![SecretField {
+                key: "access_token".into(),
+                label: "Token".into(),
+                kind: SecretFieldKind::Secret,
+                value: "EAAB_super_secret_meta_token".into(),
+                file_name: None,
+            }],
+            high_sensitivity: false,
+            updated_at: now_iso(),
+            version: 1,
+        };
+        store.upsert_profile(&vmk, &prof).unwrap();
+
+        assert!(matches!(
+            store.change_passphrase("wrong-old", "new-passphrase-2"),
+            Err(ForkError::InvalidPassphrase)
+        ));
+        assert!(matches!(
+            store.change_passphrase("initial-passphrase-1", "short"),
+            Err(ForkError::Manifest(_))
+        ));
+
+        let rotated_vmk = store
+            .change_passphrase("initial-passphrase-1", "new-passphrase-2")
+            .unwrap();
+        assert_eq!(rotated_vmk.as_bytes(), vmk.as_bytes());
+        assert!(matches!(
+            store.unlock_with_passphrase("initial-passphrase-1"),
+            Err(ForkError::InvalidPassphrase)
+        ));
+        let unlocked = store.unlock_with_passphrase("new-passphrase-2").unwrap();
+        let list = store.list_profiles(&unlocked).unwrap();
+        assert_eq!(list[0].fields[0].value, "EAAB_super_secret_meta_token");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_diagnostics_log_contains_zero_secret_values() {
+        let dir = std::env::temp_dir().join(format!("fork-core-log-{}", uuid::Uuid::new_v4()));
+        let store = VaultStore::open(&dir).unwrap();
+        let vmk = store.initialize("diag-passphrase-1").unwrap();
+
+        let secret_val = "sk-proj-ULTRA-SECRET-DO-NOT-LEAK-999";
+        let prof = SecretProfile {
+            id: "prof-log".into(),
+            slug: "openai-main".into(),
+            name: "OpenAI".into(),
+            category: ProfileCategory::Ai,
+            description: None,
+            fields: vec![SecretField {
+                key: "api_key".into(),
+                label: "API Key".into(),
+                kind: SecretFieldKind::Secret,
+                value: secret_val.into(),
+                file_name: None,
+            }],
+            high_sensitivity: false,
+            updated_at: now_iso(),
+            version: 1,
+        };
+        store.upsert_profile(&vmk, &prof).unwrap();
+
+        let status = VaultStatus {
+            initialized: true,
+            locked: false,
+            biometric_available: false,
+            biometric_enrolled: false,
+            data_dir: dir.to_string_lossy().into_owned(),
+            ipc_endpoint: "test".into(),
+            app_version: "0.1.0".into(),
+        };
+        let log_path = store.export_diagnostics_log(&status).unwrap();
+        assert!(log_path.exists());
+        let raw = fs::read_to_string(&log_path).unwrap();
+        assert!(!raw.contains(secret_val));
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["appVersion"], "0.1.0");
+        assert_eq!(parsed["profileCatalog"][0]["slug"], "openai-main");
 
         let _ = fs::remove_dir_all(&dir);
     }

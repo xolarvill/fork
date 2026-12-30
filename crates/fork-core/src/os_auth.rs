@@ -156,8 +156,8 @@ mod imp {
     const KEYCHAIN_ACCOUNT: &str = "default";
 
     pub fn biometric_available() -> bool {
-        // Basic check; full LAContext Touch ID binding runs during macOS verification pass.
-        cfg!(target_os = "macos")
+        // Disabled until signed LocalAuthentication Touch ID binding is verified in Stage 1.5.
+        false
     }
 
     pub fn verify_biometric(_reason: &str) -> Result<(), ForkError> {

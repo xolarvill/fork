@@ -67,6 +67,7 @@ impl DaemonCore {
             biometric_enrolled,
             data_dir: self.data_dir.clone(),
             ipc_endpoint: self.ipc_endpoint.clone(),
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
         })
     }
 
@@ -723,6 +724,51 @@ fn lock_vault(app: AppHandle, core: State<'_, Arc<DaemonCore>>) -> Result<(), St
 }
 
 #[tauri::command]
+fn change_passphrase(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    current_passphrase: String,
+    new_passphrase: String,
+) -> Result<DesktopSnapshot, String> {
+    let vmk = {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        let key = store
+            .change_passphrase(&current_passphrase, &new_passphrase)
+            .map_err(|e| match e {
+                fork_core::ForkError::InvalidPassphrase => "当前主密码不正确".to_string(),
+                other => other.to_string(),
+            })?;
+        let _ = store.append_activity(&ActivityEntry {
+            id: new_id("act"),
+            timestamp: now_iso(),
+            kind: ActivityType::Vault,
+            project_name: None,
+            profile_slugs: Vec::new(),
+            summary: "已修改金库主密码".into(),
+            redaction_count: None,
+        });
+        key
+    };
+    {
+        let mut guard = core.vmk.lock().map_err(|e| e.to_string())?;
+        *guard = Some(vmk);
+    }
+    core.touch();
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn export_diagnostics_log(core: State<'_, Arc<DaemonCore>>) -> Result<String, String> {
+    let status = core.vault_status()?;
+    let store = core.store.lock().map_err(|e| e.to_string())?;
+    let path = store
+        .export_diagnostics_log(&status)
+        .map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn upsert_profile(
     app: AppHandle,
     core: State<'_, Arc<DaemonCore>>,
@@ -1212,6 +1258,8 @@ pub fn run() {
             unlock_with_passphrase,
             unlock_with_biometric,
             lock_vault,
+            change_passphrase,
+            export_diagnostics_log,
             upsert_profile,
             delete_profile,
             import_sample_profiles,
