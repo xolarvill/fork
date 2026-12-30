@@ -124,7 +124,7 @@ export function MainApp() {
     <div
       data-tauri-drag-region
       onDoubleClick={() => void handleToggleMaximize()}
-      className="h-6 shrink-0 select-none"
+      className="h-9 shrink-0 select-none"
     />
   );
 
@@ -227,15 +227,9 @@ export function MainApp() {
             className="flex items-center gap-2.5 pointer-events-none"
           >
             <ForkLogo size={24} />
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] font-semibold tracking-tight text-zinc-900">
-                Fork
-              </span>
-              <span
-                className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-                title="常驻运行中"
-              />
-            </div>
+            <span className="text-[14px] font-semibold tracking-tight text-zinc-900">
+              Fork
+            </span>
           </div>
         </div>
 
@@ -338,6 +332,7 @@ export function MainApp() {
               dataDir={store.status.dataDir}
               ipcEndpoint={store.status.ipcEndpoint}
               appVersion={store.status.appVersion}
+              biometricAvailable={store.status.biometricAvailable}
               onChangeSettings={store.saveSettings}
               onToggleSkillInstall={store.toggleSkillInstall}
               onChangePassphrase={store.changePassphrase}

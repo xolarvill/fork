@@ -13,7 +13,7 @@ import {
 import { ForkLogo } from "@/components/ForkLogo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox, Input } from "@/components/ui/primitives";
+import { Checkbox, Input, Select } from "@/components/ui/primitives";
 import { selectionToForkToml } from "@/lib/forkToml";
 import {
   invokeGetPendingApproval,
@@ -374,7 +374,7 @@ export function ApprovalPopup() {
 
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     {alternatives.length > 1 ? (
-                      <select
+                      <Select
                         value={chosenId}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) =>
@@ -383,14 +383,14 @@ export function ApprovalPopup() {
                             [item.slot]: e.target.value,
                           }))
                         }
-                        className="h-6 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 font-mono text-[11px] text-zinc-700 hover:border-zinc-300 focus:outline-none cursor-pointer"
+                        className="h-6 rounded-md bg-zinc-50 pr-6 pl-1.5 font-mono text-[11px] text-zinc-700 hover:border-zinc-300"
                       >
                         {alternatives.map((alt) => (
                           <option key={alt.id} value={alt.id}>
                             切换：{alt.slug}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     ) : (
                       <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600">
                         {activeProfile?.slug ?? item.slot}

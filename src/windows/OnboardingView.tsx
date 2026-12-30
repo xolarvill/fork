@@ -237,8 +237,9 @@ function VaultSetupStep({
           创建本地金库
         </h1>
         <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
-          主密码用于加密金库与跨机恢复，日常可用{" "}
-          {mac ? "Touch ID" : "Windows Hello"} 解锁。
+          {biometricAvailable
+            ? `主密码用于加密金库与跨机恢复，日常可用 ${mac ? "Touch ID" : "Windows Hello"} 解锁。`
+            : "主密码用于加密金库与跨机恢复，请妥善保管。"}
         </p>
       </div>
 

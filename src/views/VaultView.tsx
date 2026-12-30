@@ -14,7 +14,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CollapsibleTagBar } from "@/components/ui/collapsible-tag-bar";
-import { Card, Input, Switch, Textarea } from "@/components/ui/primitives";
+import { Card, Input, Select, Switch, Textarea } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
 import {
   cloneTemplateFields,
@@ -498,20 +498,20 @@ function ProfileEditorModal({
             <label className="mb-1 block text-xs font-medium text-zinc-600">
               分类
             </label>
-            <select
+            <Select
+              wrapperClassName="w-full"
               value={category}
               onChange={(e) => setCategory(e.target.value as ProfileCategory)}
-              className="h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 focus:border-zinc-400 focus:outline-none"
             >
               {Object.entries(CATEGORY_META).map(([key, meta]) => (
                 <option key={key} value={key}>
                   {meta.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
-          <div className="flex items-end pb-1">
-            <div className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 py-1.5">
+          <div className="flex items-end">
+            <div className="flex h-8 w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50 px-3">
               <span className="text-xs text-zinc-700">高敏凭证</span>
               <Switch
                 checked={highSensitivity}
@@ -598,17 +598,18 @@ function ProfileEditorModal({
                   placeholder="field_key"
                   className="w-36 font-mono text-xs"
                 />
-                <select
+                <Select
+                  wrapperClassName="w-[74px] shrink-0"
+                  className="text-xs text-zinc-700"
                   value={field.kind}
                   onChange={(e) =>
                     updateField(idx, { kind: e.target.value as SecretFieldKind })
                   }
-                  className="h-8 rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 focus:outline-none"
                 >
                   <option value="text">文本</option>
                   <option value="secret">密钥</option>
                   <option value="file">文件</option>
-                </select>
+                </Select>
                 <Input
                   type={field.kind === "secret" ? "password" : "text"}
                   value={field.kind === "file" ? field.fileName ?? "" : field.value}

@@ -14,7 +14,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { Card, Input, Switch } from "@/components/ui/primitives";
+import { Card, Input, Select, Switch } from "@/components/ui/primitives";
 import { SKILL_MD_PREVIEW } from "@/data/mockSeed";
 import { isMacOS } from "@/lib/tauriBridge";
 import { cn } from "@/lib/utils";
@@ -31,6 +31,7 @@ interface SettingsViewProps {
   dataDir: string;
   ipcEndpoint: string;
   appVersion: string;
+  biometricAvailable: boolean;
   onChangeSettings: (next: VaultSettings) => void;
   onToggleSkillInstall: (clientId: string) => void;
   onChangePassphrase: (
@@ -88,6 +89,7 @@ export function SettingsView({
   dataDir,
   ipcEndpoint,
   appVersion,
+  biometricAvailable,
   onChangeSettings,
   onToggleSkillInstall,
   onChangePassphrase,
@@ -155,7 +157,9 @@ export function SettingsView({
             </div>
             <div className="flex items-center justify-between gap-4 px-5 py-3">
               <span className="text-[13px] text-zinc-800">自动锁定</span>
-              <select
+              <Select
+                wrapperClassName="w-32"
+                className="text-xs font-medium text-zinc-800"
                 value={settings.autoLockPolicy}
                 onChange={(e) =>
                   onChangeSettings({
@@ -163,14 +167,13 @@ export function SettingsView({
                     autoLockPolicy: e.target.value as AutoLockPolicy,
                   })
                 }
-                className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-800 focus:border-zinc-400 focus:outline-none cursor-pointer"
               >
                 {LOCK_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="flex items-center justify-between gap-4 px-5 py-3">
               <div className="flex items-center gap-2">
@@ -178,9 +181,11 @@ export function SettingsView({
                 <span className="text-[13px] text-zinc-800">
                   {mac ? "Touch ID" : "Windows Hello"}
                 </span>
+                {!biometricAvailable && <Badge variant="outline">即将支持</Badge>}
               </div>
               <Switch
-                checked={settings.biometricEnabled}
+                checked={biometricAvailable && settings.biometricEnabled}
+                disabled={!biometricAvailable}
                 onCheckedChange={(v) =>
                   onChangeSettings({ ...settings, biometricEnabled: v })
                 }
@@ -216,7 +221,9 @@ export function SettingsView({
               />
             </div>
             <div className="flex items-center justify-between gap-4 px-5 py-3">
-              <span className="text-[13px] text-zinc-800">关闭时隐藏到托盘</span>
+              <span className="text-[13px] text-zinc-800">
+                {mac ? "关闭时隐藏到菜单栏" : "关闭时隐藏到托盘"}
+              </span>
               <Switch
                 checked={settings.closeToTray}
                 onCheckedChange={(v) =>

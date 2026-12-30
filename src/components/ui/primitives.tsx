@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Card({
@@ -31,6 +31,26 @@ export const Input = React.forwardRef<
   />
 ));
 Input.displayName = "Input";
+
+export const Select = React.forwardRef<
+  HTMLSelectElement,
+  React.SelectHTMLAttributes<HTMLSelectElement> & { wrapperClassName?: string }
+>(({ className, wrapperClassName, children, ...props }, ref) => (
+  <div className={cn("relative inline-flex items-center", wrapperClassName)}>
+    <select
+      ref={ref}
+      className={cn(
+        "h-8 w-full appearance-none rounded-lg border border-zinc-200 bg-white pr-7 pl-2.5 text-[13px] text-zinc-900 transition-colors focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/5 disabled:opacity-50 cursor-pointer",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </select>
+    <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-zinc-400" />
+  </div>
+));
+Select.displayName = "Select";
 
 export function Textarea({
   className,
