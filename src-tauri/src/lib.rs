@@ -773,12 +773,22 @@ fn unlock_with_passphrase(
 ) -> Result<DesktopSnapshot, String> {
     let vmk = {
         let store = core.store.lock().map_err(|e| e.to_string())?;
-        store
+        let key = store
             .unlock_with_passphrase(&passphrase)
             .map_err(|e| match e {
                 fork_core::ForkError::InvalidPassphrase => "主密码不正确".to_string(),
                 other => other.to_string(),
-            })?
+            })?;
+        let settings = store.get_settings().unwrap_or_default();
+        if settings.biometric_enabled
+            && os_auth::biometric_available()
+            && !store.has_os_wrapped_vmk().unwrap_or(false)
+        {
+            if let Ok(sealed) = os_auth::os_protect_bytes(key.as_bytes()) {
+                let _ = store.save_os_wrapped_vmk(&sealed);
+            }
+        }
+        key
     };
     {
         let mut guard = core.vmk.lock().map_err(|e| e.to_string())?;

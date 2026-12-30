@@ -32,6 +32,7 @@ interface SettingsViewProps {
   ipcEndpoint: string;
   appVersion: string;
   biometricAvailable: boolean;
+  biometricEnrolled: boolean;
   onChangeSettings: (next: VaultSettings) => void;
   onToggleSkillInstall: (clientId: string) => void;
   onChangePassphrase: (
@@ -90,6 +91,7 @@ export function SettingsView({
   ipcEndpoint,
   appVersion,
   biometricAvailable,
+  biometricEnrolled,
   onChangeSettings,
   onToggleSkillInstall,
   onChangePassphrase,
@@ -184,7 +186,7 @@ export function SettingsView({
                 {!biometricAvailable && <Badge variant="outline">即将支持</Badge>}
               </div>
               <Switch
-                checked={biometricAvailable && settings.biometricEnabled}
+                checked={biometricAvailable && biometricEnrolled}
                 disabled={!biometricAvailable}
                 onCheckedChange={(v) =>
                   onChangeSettings({ ...settings, biometricEnabled: v })

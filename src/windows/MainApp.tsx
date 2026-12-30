@@ -183,6 +183,7 @@ export function MainApp() {
       >
         {WindowControls}
         <LockView
+          biometricAvailable={store.status.biometricAvailable}
           biometricEnrolled={store.status.biometricEnrolled}
           onUnlockBiometric={store.unlockWithBiometric}
           onUnlockPassphrase={store.unlockWithPassphrase}
@@ -333,6 +334,7 @@ export function MainApp() {
               ipcEndpoint={store.status.ipcEndpoint}
               appVersion={store.status.appVersion}
               biometricAvailable={store.status.biometricAvailable}
+              biometricEnrolled={store.status.biometricEnrolled}
               onChangeSettings={store.saveSettings}
               onToggleSkillInstall={store.toggleSkillInstall}
               onChangePassphrase={store.changePassphrase}

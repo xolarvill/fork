@@ -6,12 +6,14 @@ import { Card, Input } from "@/components/ui/primitives";
 import { isMacOS } from "@/lib/tauriBridge";
 
 interface LockViewProps {
+  biometricAvailable: boolean;
   biometricEnrolled: boolean;
   onUnlockBiometric: () => Promise<void>;
   onUnlockPassphrase: (passphrase: string) => Promise<void>;
 }
 
 export function LockView({
+  biometricAvailable,
   biometricEnrolled,
   onUnlockBiometric,
   onUnlockPassphrase,
@@ -91,6 +93,12 @@ export function LockView({
               解锁
             </Button>
           </form>
+
+          {biometricAvailable && !biometricEnrolled && (
+            <p className="text-center text-[11px] text-zinc-400">
+              使用主密码解锁一次后即可启用 {mac ? "Touch ID" : "Windows Hello"}
+            </p>
+          )}
 
           {error && (
             <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">

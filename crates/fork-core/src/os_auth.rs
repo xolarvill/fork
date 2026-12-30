@@ -349,10 +349,10 @@ mod imp {
             .map_err(|_| ForkError::Crypto("Touch ID reply channel closed".into()))?
     }
 
-    pub fn os_protect_bytes(data: &[u8]) -> Result<Vec<u8>, ForkError> {
-        let _ = os_delete_protected_bytes();
+    pub(crate) fn keychain_write(service: &str, data: &[u8]) -> Result<Vec<u8>, ForkError> {
+        let _ = keychain_delete(service);
 
-        let service = cf_string(KEYCHAIN_SERVICE)?;
+        let service = cf_string(service)?;
         let account = cf_string(KEYCHAIN_ACCOUNT)?;
         let value = cf_data(data)?;
 
@@ -384,8 +384,8 @@ mod imp {
         Ok(b"macos-keychain-v2".to_vec())
     }
 
-    pub fn os_unprotect_bytes(_blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ForkError> {
-        let service = cf_string(KEYCHAIN_SERVICE)?;
+    pub(crate) fn keychain_read(service: &str) -> Result<Zeroizing<Vec<u8>>, ForkError> {
+        let service = cf_string(service)?;
         let account = cf_string(KEYCHAIN_ACCOUNT)?;
 
         let keys = unsafe {
@@ -429,8 +429,8 @@ mod imp {
         Ok(Zeroizing::new(slice.to_vec()))
     }
 
-    pub fn os_delete_protected_bytes() -> Result<(), ForkError> {
-        let service = cf_string(KEYCHAIN_SERVICE)?;
+    pub(crate) fn keychain_delete(service: &str) -> Result<(), ForkError> {
+        let service = cf_string(service)?;
         let account = cf_string(KEYCHAIN_ACCOUNT)?;
 
         let keys = unsafe { [kSecClass, kSecAttrService, kSecAttrAccount] };
@@ -444,6 +444,18 @@ mod imp {
                 "Keychain SecItemDelete failed (status {status})"
             )))
         }
+    }
+
+    pub fn os_protect_bytes(data: &[u8]) -> Result<Vec<u8>, ForkError> {
+        keychain_write(KEYCHAIN_SERVICE, data)
+    }
+
+    pub fn os_unprotect_bytes(_blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ForkError> {
+        keychain_read(KEYCHAIN_SERVICE)
+    }
+
+    pub fn os_delete_protected_bytes() -> Result<(), ForkError> {
+        keychain_delete(KEYCHAIN_SERVICE)
     }
 }
 
@@ -499,5 +511,23 @@ mod tests {
     #[test]
     fn biometric_check_does_not_panic() {
         let _ = biometric_available();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_keychain_roundtrip() {
+        const TEST_SERVICE: &str = "dev.fork.desktop.vmk.unit-test";
+        let payload = [0x42u8; 32];
+        let write_res = imp::keychain_write(TEST_SERVICE, &payload);
+        if write_res.is_ok() {
+            let read_res = imp::keychain_read(TEST_SERVICE);
+            let del_res = imp::keychain_delete(TEST_SERVICE);
+            assert!(del_res.is_ok(), "keychain_delete failed: {del_res:?}");
+            let read_bytes = read_res.expect("keychain_read failed");
+            assert_eq!(read_bytes.as_slice(), &payload);
+        } else {
+            let _ = imp::keychain_delete(TEST_SERVICE);
+            panic!("keychain_write failed: {write_res:?}");
+        }
     }
 }
