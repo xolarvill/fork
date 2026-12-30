@@ -31,6 +31,7 @@ pub struct DaemonCore {
     pub vmk: Mutex<Option<VaultKey>>,
     pub last_active: Mutex<Instant>,
     pub pending_approval: Mutex<Option<PendingApprovalSlot>>,
+    pub last_window_close_to_tray: Mutex<Option<Instant>>,
     pub quitting: AtomicBool,
     pub toggle_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub tray_icon_style: Mutex<String>,
@@ -318,6 +319,7 @@ fn apply_tray_icon_style(app: &AppHandle, style: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
 fn decorate_main_window(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
@@ -367,22 +369,23 @@ fn ensure_main_window(app: &AppHandle) {
 
 fn position_approval_bottom_right(window: &tauri::WebviewWindow) {
     if let Ok(Some(monitor)) = window.primary_monitor() {
-        let work_size = monitor.size();
-        let monitor_pos = monitor.position();
+        let work = monitor.work_area();
         let scale = monitor.scale_factor();
 
-        let margin_right = (16.0 * scale) as i32;
-        let margin_bottom = (56.0 * scale) as i32;
+        let margin = (16.0 * scale) as i32;
 
         let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize {
             width: (440.0 * scale) as u32,
             height: (540.0 * scale) as u32,
         });
 
-        let x = monitor_pos.x + (work_size.width as i32) - (win_size.width as i32) - margin_right;
-        let y = monitor_pos.y + (work_size.height as i32) - (win_size.height as i32) - margin_bottom;
+        let x = work.position.x + (work.size.width as i32) - (win_size.width as i32) - margin;
+        let y = work.position.y + (work.size.height as i32) - (win_size.height as i32) - margin;
 
-        let _ = window.set_position(PhysicalPosition::new(x.max(monitor_pos.x), y.max(monitor_pos.y)));
+        let _ = window.set_position(PhysicalPosition::new(
+            x.max(work.position.x),
+            y.max(work.position.y),
+        ));
     }
 }
 
@@ -594,6 +597,9 @@ fn finish_pending_approval(
     }
 
     if close_window {
+        if let Ok(mut g) = core.last_window_close_to_tray.lock() {
+            *g = Some(Instant::now());
+        }
         if let Some(window) = app.get_webview_window("approval") {
             let _ = window.destroy();
         }
@@ -1102,6 +1108,7 @@ pub fn run() {
         vmk: Mutex::new(None),
         last_active: Mutex::new(Instant::now()),
         pending_approval: Mutex::new(None),
+        last_window_close_to_tray: Mutex::new(None),
         quitting: AtomicBool::new(false),
         toggle_lock_item: Mutex::new(None),
         tray_icon_style: Mutex::new(initial_tray_style.clone()),
@@ -1205,11 +1212,17 @@ pub fn run() {
                         if !close_to_tray {
                             core.quitting.store(true, Ordering::SeqCst);
                             window.app_handle().exit(0);
+                        } else if let Ok(mut g) = core.last_window_close_to_tray.lock() {
+                            // Record close-to-tray so ExitRequested keeps the daemon alive,
+                            // while Cmd+Q / Dock Quit exits cleanly.
+                            *g = Some(Instant::now());
                         }
-                        // Otherwise allow close to DESTROY WebView2 (zero-WebView idle RAM!)
                         let _ = api;
                     }
                     "approval" => {
+                        if let Ok(mut g) = core.last_window_close_to_tray.lock() {
+                            *g = Some(Instant::now());
+                        }
                         let pending_req = core
                             .pending_approval
                             .lock()
@@ -1279,11 +1292,20 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Fork application")
         .run(|app_handle, event| match event {
-            tauri::RunEvent::ExitRequested { api, .. } => {
+            tauri::RunEvent::ExitRequested { code, api, .. } => {
                 let core = app_handle.state::<Arc<DaemonCore>>();
-                if !core.quitting.load(Ordering::SeqCst) {
-                    // Keep the pure-Rust tray + IPC daemon alive with ZERO WebViews.
-                    api.prevent_exit();
+                if code.is_none() && !core.quitting.load(Ordering::SeqCst) {
+                    let from_window_close = core
+                        .last_window_close_to_tray
+                        .lock()
+                        .ok()
+                        .and_then(|mut g| g.take())
+                        .map(|t| t.elapsed() < Duration::from_millis(500))
+                        .unwrap_or(false);
+                    if from_window_close {
+                        // Keep the pure-Rust tray + IPC daemon alive with ZERO WebViews.
+                        api.prevent_exit();
+                    }
                 }
             }
             #[cfg(target_os = "macos")]
