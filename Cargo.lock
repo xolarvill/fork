@@ -1118,9 +1118,12 @@ dependencies = [
 name = "fork-desktop"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "chrono",
  "fork-core",
+ "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "objc2-quartz-core",
  "serde",
  "serde_json",

@@ -184,6 +184,94 @@ fn apply_macos_rounded_corners(ns_window_ptr: *mut std::ffi::c_void, radius: f64
     ns_window.invalidateShadow();
 }
 
+#[cfg(target_os = "macos")]
+fn register_macos_screen_lock_observer(app: AppHandle, core: Arc<DaemonCore>) {
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSString};
+
+    let center = NSDistributedNotificationCenter::defaultCenter();
+    let name = NSString::from_str("com.apple.screenIsLocked");
+
+    let block = RcBlock::new(move |_notif: NonNull<NSNotification>| {
+        let should_lock = core
+            .store
+            .lock()
+            .ok()
+            .and_then(|s| s.get_settings().ok())
+            .map(|s| s.auto_lock_policy == AutoLockPolicy::ScreenLock)
+            .unwrap_or(false);
+        if should_lock && !core.is_locked() {
+            set_locked_internal(&app, &core, true);
+        }
+    });
+
+    // Retain observer for daemon lifetime so zero-polling lock detection stays active.
+    let observer = unsafe {
+        center.addObserverForName_object_queue_usingBlock(Some(&name), None, None, &block)
+    };
+    std::mem::forget(observer);
+}
+
+#[cfg(target_os = "macos")]
+fn sync_launch_at_login(enabled: bool) -> Result<(), String> {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "HOME directory not found".to_string())?;
+    let agents_dir = home.join("Library").join("LaunchAgents");
+    let plist_path = agents_dir.join("dev.fork.desktop.plist");
+
+    if !enabled {
+        if plist_path.exists() {
+            std::fs::remove_file(&plist_path)
+                .map_err(|e| format!("failed to remove LaunchAgent plist: {e}"))?;
+        }
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
+    let exe_str = exe
+        .to_string_lossy()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+
+    std::fs::create_dir_all(&agents_dir)
+        .map_err(|e| format!("failed to create LaunchAgents dir: {e}"))?;
+
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.fork.desktop</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{exe_str}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+"#
+    );
+
+    std::fs::write(&plist_path, plist)
+        .map_err(|e| format!("failed to write LaunchAgent plist: {e}"))?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sync_launch_at_login(_enabled: bool) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 fn apply_windows_rounded_corners(hwnd: *mut std::ffi::c_void, rounded: bool) {
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
@@ -641,13 +729,21 @@ fn initialize_vault(
     let vmk = {
         let store = core.store.lock().map_err(|e| e.to_string())?;
         let key = store.initialize(&passphrase).map_err(|e| e.to_string())?;
-        if enable_biometric && os_auth::biometric_available() {
-            if let Ok(sealed) = os_auth::os_protect_bytes(key.as_bytes()) {
-                let _ = store.save_os_wrapped_vmk(&sealed);
+        let mut effective_bio = enable_biometric && os_auth::biometric_available();
+        if effective_bio {
+            match os_auth::os_protect_bytes(key.as_bytes()) {
+                Ok(sealed) => {
+                    if store.save_os_wrapped_vmk(&sealed).is_err() {
+                        effective_bio = false;
+                    }
+                }
+                Err(_) => {
+                    effective_bio = false;
+                }
             }
         }
         let mut settings = store.get_settings().unwrap_or_default();
-        settings.biometric_enabled = enable_biometric;
+        settings.biometric_enabled = effective_bio;
         let _ = store.save_settings(&settings);
         let _ = store.append_activity(&ActivityEntry {
             id: new_id("act"),
@@ -694,7 +790,7 @@ fn unlock_with_passphrase(
 }
 
 #[tauri::command]
-fn unlock_with_biometric(
+async fn unlock_with_biometric(
     app: AppHandle,
     core: State<'_, Arc<DaemonCore>>,
 ) -> Result<DesktopSnapshot, String> {
@@ -706,13 +802,17 @@ fn unlock_with_biometric(
             .ok_or_else(|| "尚未启用生物识别解锁，请先用主密码解锁".to_string())?
     };
 
-    os_auth::verify_biometric("解锁 Fork 金库").map_err(|e| match e {
-        fork_core::ForkError::BiometricCancelled => "已取消生物识别".to_string(),
-        fork_core::ForkError::BiometricUnavailable => "当前设备不支持生物识别".to_string(),
-        other => other.to_string(),
-    })?;
+    let raw = tauri::async_runtime::spawn_blocking(move || {
+        os_auth::verify_biometric("解锁 Fork 金库").map_err(|e| match e {
+            fork_core::ForkError::BiometricCancelled => "已取消生物识别".to_string(),
+            fork_core::ForkError::BiometricUnavailable => "当前设备不支持生物识别".to_string(),
+            other => other.to_string(),
+        })?;
+        os_auth::os_unprotect_bytes(&sealed).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("biometric task join error: {e}"))??;
 
-    let raw = os_auth::os_unprotect_bytes(&sealed).map_err(|e| e.to_string())?;
     let vmk = VaultKey::from_bytes(&raw).map_err(|e| e.to_string())?;
     {
         let mut guard = core.vmk.lock().map_err(|e| e.to_string())?;
@@ -956,16 +1056,20 @@ fn save_settings(
         if settings.biometric_enabled {
             if let Some(vmk) = &vmk_opt {
                 if !store.has_os_wrapped_vmk().unwrap_or(false) && os_auth::biometric_available() {
-                    if let Ok(sealed) = os_auth::os_protect_bytes(vmk.as_bytes()) {
-                        let _ = store.save_os_wrapped_vmk(&sealed);
-                    }
+                    let sealed = os_auth::os_protect_bytes(vmk.as_bytes())
+                        .map_err(|e| format!("无法启用生物识别解锁：{e}"))?;
+                    store
+                        .save_os_wrapped_vmk(&sealed)
+                        .map_err(|e| e.to_string())?;
                 }
             }
         } else {
             let _ = store.clear_os_wrapped_vmk();
+            let _ = os_auth::os_delete_protected_bytes();
         }
         store.save_settings(&settings).map_err(|e| e.to_string())?;
     }
+    let _ = sync_launch_at_login(settings.launch_at_login);
     let style_str = match settings.tray_icon_style {
         fork_core::models::TrayIconStyle::Glyph => "glyph",
         fork_core::models::TrayIconStyle::Cutout => "cutout",
@@ -1195,6 +1299,10 @@ pub fn run() {
             tray_builder.build(app)?;
 
             ipc_server::start_ipc_server(app.handle().clone(), core.clone());
+
+            #[cfg(target_os = "macos")]
+            register_macos_screen_lock_observer(app.handle().clone(), core.clone());
+
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -1314,6 +1422,16 @@ pub fn run() {
                 ..
             } => {
                 ensure_main_window(app_handle);
+            }
+            tauri::RunEvent::Exit => {
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let core = app_handle.state::<Arc<DaemonCore>>();
+                    let sock = std::path::Path::new(&core.ipc_endpoint);
+                    if sock.exists() {
+                        let _ = std::fs::remove_file(sock);
+                    }
+                }
             }
             _ => {}
         });
