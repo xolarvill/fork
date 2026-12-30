@@ -23,16 +23,16 @@ jobs:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
-            args: "--target aarch64-apple-darwin"
+            args: "--target aarch64-apple-darwin --bundles dmg"
           - os: macos-latest
             target: x86_64-apple-darwin
-            args: "--target x86_64-apple-darwin"
+            args: "--target x86_64-apple-darwin --bundles dmg"
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            args: ""
+            args: "--bundles nsis,msi"
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            args: ""
+            args: "--bundles deb"
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -103,13 +103,13 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Fork v__VERSION__"
-          releaseBody: "See README.md and docs/spec.md for details. Verify CLI archives with the attached SHA-256 checksums."
+          releaseBody: "Preparing release notes..."
           releaseDraft: true
           prerelease: ${{ inputs.prerelease || false }}
           args: ${{ matrix.args }}
 
   build-cli:
-    name: CLI (${{ matrix.target }})
+    name: CLI (${{ matrix.label }})
     needs: build-desktop
     strategy:
       fail-fast: false
@@ -117,18 +117,22 @@ jobs:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
+            label: macos-arm64
             ext: tar.gz
             bin: fork
           - os: macos-latest
             target: x86_64-apple-darwin
+            label: macos-x64
             ext: tar.gz
             bin: fork
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            label: windows-x64
             ext: zip
             bin: fork.exe
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            label: linux-x64
             ext: tar.gz
             bin: fork
     runs-on: ${{ matrix.os }}
@@ -172,24 +176,21 @@ jobs:
         if: matrix.ext == 'tar.gz'
         shell: bash
         run: |
-          STAGE="fork-cli-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
+          STAGE="fork-cli-${{ steps.ver.outputs.version }}-${{ matrix.label }}"
           mkdir -p "dist-cli/${STAGE}"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist-cli/${STAGE}/"
           cp "skills/fork/SKILL.md" "dist-cli/${STAGE}/SKILL.md"
           tar -czf "dist-cli/${STAGE}.tar.gz" -C dist-cli "${STAGE}"
-          (cd dist-cli && shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
 
       - name: Package CLI archive (Windows)
         if: matrix.ext == 'zip'
         shell: pwsh
         run: |
-          $stage = "fork-cli-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
+          $stage = "fork-cli-${{ steps.ver.outputs.version }}-${{ matrix.label }}"
           New-Item -ItemType Directory -Force -Path "dist-cli/$stage" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist-cli/$stage/"
           Copy-Item "skills/fork/SKILL.md" "dist-cli/$stage/SKILL.md"
           Compress-Archive -Path "dist-cli/$stage/*" -DestinationPath "dist-cli/$stage.zip" -Force
-          $hash = (Get-FileHash "dist-cli/$stage.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $stage.zip" | Out-File -FilePath "dist-cli/$stage.zip.sha256" -Encoding ascii
 
       - name: Upload CLI archive to release
         uses: softprops/action-gh-release@v2
@@ -200,17 +201,41 @@ jobs:
           files: |
             dist-cli/*.tar.gz
             dist-cli/*.zip
-            dist-cli/*.sha256
 
   publish-release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-desktop, build-cli]
     runs-on: ubuntu-latest
     steps:
-      - name: Publish draft release
+      - name: Checkout repository with tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git init --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH}" \
+            fetch --tags origin "${GITHUB_REF}"
+          git checkout --detach FETCH_HEAD
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate release notes & publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: gh release edit "$TAG" --draft=false
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VER="${TAG#v}"
+            node scripts/generate-release-notes.mjs --version "$VER" --tag "$TAG" --out release-notes.md
+            gh release edit "$TAG" --notes-file release-notes.md --draft=false
+          else
+            VER=$(node -p "require('./package.json').version")
+            TAG="v${VER}"
+            node scripts/generate-release-notes.mjs --version "$VER" --tag "$TAG" --out release-notes.md
+            gh release edit "$TAG" --notes-file release-notes.md
+          fi
