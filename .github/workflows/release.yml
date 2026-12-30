@@ -1,0 +1,179 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Mark release as prerelease"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Desktop (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin"
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: ""
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            args: ""
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build & upload Tauri desktop bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "Fork v__VERSION__"
+          releaseBody: "See README.md and docs/spec.md for details. Verify CLI archives with the attached SHA-256 checksums."
+          releaseDraft: true
+          prerelease: ${{ inputs.prerelease || false }}
+          args: ${{ matrix.args }}
+
+  build-cli:
+    name: CLI (${{ matrix.target }})
+    needs: build-desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            ext: tar.gz
+            bin: fork
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            ext: tar.gz
+            bin: fork
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: zip
+            bin: fork.exe
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            ext: tar.gz
+            bin: fork
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Read version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          else
+            VER=$(node -p "require('./package.json').version")
+            echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build fork CLI
+        run: cargo build --release -p fork-cli --target ${{ matrix.target }}
+
+      - name: Package CLI archive (Unix)
+        if: matrix.ext == 'tar.gz'
+        shell: bash
+        run: |
+          STAGE="fork-cli-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist-cli/${STAGE}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist-cli/${STAGE}/"
+          cp "skills/fork/SKILL.md" "dist-cli/${STAGE}/SKILL.md"
+          tar -czf "dist-cli/${STAGE}.tar.gz" -C dist-cli "${STAGE}"
+          (cd dist-cli && shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
+
+      - name: Package CLI archive (Windows)
+        if: matrix.ext == 'zip'
+        shell: pwsh
+        run: |
+          $stage = "fork-cli-${{ steps.ver.outputs.version }}-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path "dist-cli/$stage" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist-cli/$stage/"
+          Copy-Item "skills/fork/SKILL.md" "dist-cli/$stage/SKILL.md"
+          Compress-Archive -Path "dist-cli/$stage/*" -DestinationPath "dist-cli/$stage.zip" -Force
+          $hash = (Get-FileHash "dist-cli/$stage.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $stage.zip" | Out-File -FilePath "dist-cli/$stage.zip.sha256" -Encoding ascii
+
+      - name: Upload CLI archive to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          draft: true
+          prerelease: ${{ inputs.prerelease || false }}
+          files: |
+            dist-cli/*.tar.gz
+            dist-cli/*.zip
+            dist-cli/*.sha256
+
+  publish-release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-desktop, build-cli]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false

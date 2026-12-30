@@ -38,3 +38,6 @@ Repository instructions for coding agents working in `d:\CODING\fork`.
   - `pnpm build` (TypeScript + Vite)
   - `cargo build --workspace` (Rust: `fork-core`, `fork-cli`, `fork-desktop`)
   - `cargo test --workspace`
+- Bump unified workspace version (`Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`) and cut a release tag:
+  - `pnpm version:bump <major|minor|patch|X.Y.Z> --tag`
+  - `git push --follow-tags` (triggers `.github/workflows/release.yml`)
