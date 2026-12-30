@@ -9,9 +9,12 @@ Repository instructions for coding agents working in `d:\CODING\fork`.
 
 ## Stack & Architecture
 
-- **Desktop shell**: Tauri v2 (`src-tauri/`) with system tray residency and a secondary frameless floating `approval` window.
-- **Frontend**: React + TypeScript + Vite + Tailwind v4 (`src/`).
-- **Stage 0 (current)**: UX-first MVP using mock state persisted in `localStorage` and real Tauri multi-window / tray IPC.
+- **Cargo workspace (`Cargo.toml`)**:
+  - `crates/fork-core`: Encrypted vault (`Argon2id` + `XChaCha20-Poly1305` + `zeroize`), split SQLite schema (`vault.db`), `fork.toml` parser, Aho-Corasick streaming redactor, OS auth (DPAPI + Windows Hello / macOS Keychain), `SKILL.md` installer, IPC protocol.
+  - `crates/fork-cli`: Standalone fast `fork` binary (`status`, `catalog`, `request`, `run`, `lock`, `env export/clean`).
+  - `src-tauri` (`fork-desktop`): Ultra-thin Tauri v2 shell using **Zero-WebView idle residency** (closing the main or approval window destroys the WebView while the pure-Rust tray + Named Pipe / Unix Socket IPC daemon stays running).
+- **Frontend (`src/`)**: React + TypeScript + Vite + Tailwind v4 connected to real `fork-core` Tauri commands.
+- **Canonical Agent Skill**: `skills/fork/SKILL.md`.
 
 ## Product & UI Rules
 
@@ -33,4 +36,5 @@ Repository instructions for coding agents working in `d:\CODING\fork`.
 - Commit coherent layers separately (docs, scaffold, feature, fix).
 - Verify changes with:
   - `pnpm build` (TypeScript + Vite)
-  - `cargo build --manifest-path src-tauri/Cargo.toml` (Rust / Tauri)
+  - `cargo build --workspace` (Rust: `fork-core`, `fork-cli`, `fork-desktop`)
+  - `cargo test --workspace`

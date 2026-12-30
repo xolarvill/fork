@@ -4,7 +4,7 @@
 
 **A 24/7 local secret gateway for you and your AI agents.**
 
-[![status](https://img.shields.io/badge/status-UX%20MVP%20in%20progress-blue)](#status)
+[![status](https://img.shields.io/badge/status-Stage%201%20working%20local%20vault-brightgreen)](#status)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#)
 [![local](https://img.shields.io/badge/data-local--first-brightgreen)](#)
 [![ui](https://img.shields.io/badge/UI-light%20minimal-fafafa?labelColor=18181b)](#)
@@ -56,13 +56,18 @@ GOOGLE_APPLICATION_CREDENTIALS = "ga4.service_account_json"
 
 ## Status
 
-Currently in **Stage 0: UX-First Desktop MVP** (Tauri v2 + React + simulated engine) to validate the tray workflow, floating batch approval popup, and visual ergonomics before hooking up the real encrypted vault and `fork` CLI.
+Currently in **Stage 1: Real Local Vault & Ultra-Thin Tray Daemon** (Cargo workspace: `fork-core` + `fork-cli` + Tauri v2 `fork-desktop`).
+
+- Real encrypted SQLite vault (`Argon2id` + `XChaCha20-Poly1305` + `zeroize`) with Option A onboarding (master recovery passphrase + Windows Hello / Touch ID).
+- **Zero-WebView idle residency** — closing the main window destroys the WebView so only the pure-Rust tray + IPC daemon stays resident.
+- Standalone `fork` CLI (`status`, `catalog`, `request`, `run`, `lock`, `env export/clean`) with ephemeral temp file mounting and linear streaming `***` output redaction.
 
 See the full product & technical specification in [docs/spec.md](docs/spec.md).
 
 ## Roadmap
 
 - [x] Product & technical specification (`docs/spec.md`)
-- [ ] **Stage 0** — Interactive pure-light desktop UX MVP (tray + floating batch approval popup)
-- [ ] **Stage 1** — Real `fork-core` encryption, Windows Hello / Touch ID, `fork` CLI, stdout redaction, `SKILL.md`
+- [x] **Stage 0** — Pure-light desktop UX MVP (Windows & macOS native chrome, tray icon switcher, batch approval popup)
+- [x] **Stage 1** — Real `fork-core` encryption, zero-WebView tray daemon, onboarding, Named Pipe / Unix Socket IPC, `fork` CLI, stdout redaction, `SKILL.md`
+- [ ] **Stage 1.5** — Signed macOS Touch ID (`LAContext`) verification & installer packaging
 - [ ] **Stage 2** — End-to-end encrypted cloud sync & optional HTTP proxy mode
