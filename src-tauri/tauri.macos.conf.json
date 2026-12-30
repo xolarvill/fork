@@ -17,20 +17,6 @@
         "trafficLightPosition": { "x": 16, "y": 22 },
         "shadow": true,
         "backgroundColor": "#FAFAFA"
-      },
-      {
-        "label": "approval",
-        "url": "index.html?window=approval",
-        "title": "Fork 授权请求",
-        "width": 440,
-        "height": 540,
-        "visible": false,
-        "resizable": false,
-        "decorations": false,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "shadow": true,
-        "backgroundColor": "#FFFFFF"
       }
     ]
   }

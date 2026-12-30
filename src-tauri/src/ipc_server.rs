@@ -1,0 +1,504 @@
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+use fork_core::ipc::{EphemeralFilePayload, IpcRequest, IpcResponse, ResolvedRunPayload};
+use fork_core::models::{
+    new_id, now_iso, ActivityEntry, ActivityType, ApprovalDecision, ApprovalProfileRequest,
+    ApprovalRequest, ProjectProfileBinding, ProjectStatus, SecretFieldKind,
+};
+use fork_core::ForkManifest;
+use tauri::AppHandle;
+
+use crate::{check_auto_lock, emit_state_changed, open_approval_window, set_locked_internal, DaemonCore};
+
+pub fn start_ipc_server(app: AppHandle, core: Arc<DaemonCore>) {
+    let endpoint = core.ipc_endpoint.clone();
+    std::thread::Builder::new()
+        .name("fork-ipc-server".into())
+        .spawn(move || {
+            #[cfg(target_os = "windows")]
+            run_windows_pipe_server(endpoint, app, core);
+
+            #[cfg(not(target_os = "windows"))]
+            run_unix_socket_server(endpoint, app, core);
+        })
+        .ok();
+}
+
+#[cfg(target_os = "windows")]
+fn run_windows_pipe_server(pipe_name: String, app: AppHandle, core: Arc<DaemonCore>) {
+    use std::fs::File;
+    use std::os::windows::io::FromRawHandle;
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
+    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+
+    let wide_name = HSTRING::from(pipe_name.as_str());
+
+    loop {
+        let handle = unsafe {
+            CreateNamedPipeW(
+                &wide_name,
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                PIPE_UNLIMITED_INSTANCES,
+                64 * 1024,
+                64 * 1024,
+                0,
+                None,
+            )
+        };
+
+        if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        }
+
+        let connected = unsafe { ConnectNamedPipe(handle, None) };
+        let ok = match connected {
+            Ok(()) => true,
+            Err(err) => err.code() == ERROR_PIPE_CONNECTED.to_hresult(),
+        };
+
+        if !ok {
+            let _ = unsafe { File::from_raw_handle(handle.0 as *mut std::ffi::c_void) };
+            continue;
+        }
+
+        let app_clone = app.clone();
+        let core_clone = core.clone();
+        let raw_addr = handle.0 as usize;
+        std::thread::spawn(move || {
+            use std::os::windows::io::AsRawHandle;
+            let file = unsafe { File::from_raw_handle(raw_addr as *mut std::ffi::c_void) };
+            let _ = handle_connection(&file, &app_clone, &core_clone);
+            let h = windows::Win32::Foundation::HANDLE(file.as_raw_handle());
+            let _ = unsafe { DisconnectNamedPipe(h) };
+            drop(file);
+        });
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn run_unix_socket_server(socket_path: String, app: AppHandle, core: Arc<DaemonCore>) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    let path = std::path::Path::new(&socket_path);
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    let Ok(listener) = UnixListener::bind(path) else {
+        return;
+    };
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+
+    for stream in listener.incoming() {
+        if let Ok(stream) = stream {
+            let app_clone = app.clone();
+            let core_clone = core.clone();
+            std::thread::spawn(move || {
+                let _ = handle_connection(stream, &app_clone, &core_clone);
+            });
+        }
+    }
+}
+
+fn handle_connection<S: std::io::Read + std::io::Write>(
+    mut stream: S,
+    app: &AppHandle,
+    core: &Arc<DaemonCore>,
+) -> std::io::Result<()> {
+    let mut line = String::new();
+    {
+        let mut reader = BufReader::new(&mut stream);
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            return Ok(());
+        }
+    }
+
+    let resp = match serde_json::from_str::<IpcRequest>(line.trim()) {
+        Ok(req) => process_request(req, app, core),
+        Err(e) => IpcResponse::Error {
+            code: "invalid_request".into(),
+            message: format!("invalid IPC JSON: {e}"),
+        },
+    };
+
+    let mut encoded = serde_json::to_vec(&resp).unwrap_or_else(|_| {
+        br#"{"status":"error","code":"encode","message":"failed to encode response"}"#.to_vec()
+    });
+    encoded.push(b'\n');
+    stream.write_all(&encoded)?;
+    stream.flush()?;
+    Ok(())
+}
+
+fn process_request(req: IpcRequest, app: &AppHandle, core: &Arc<DaemonCore>) -> IpcResponse {
+    check_auto_lock(app, core);
+
+    match req {
+        IpcRequest::Status => match core.vault_status() {
+            Ok(data) => IpcResponse::Status { data },
+            Err(e) => err_resp("status_error", e.to_string()),
+        },
+
+        IpcRequest::Catalog => {
+            let Ok(store) = core.store.lock() else {
+                return err_resp("lock", "store mutex poisoned");
+            };
+            match store.list_catalog() {
+                Ok(profiles) => IpcResponse::Catalog { profiles },
+                Err(e) => err_resp("catalog_error", e.to_string()),
+            }
+        }
+
+        IpcRequest::Lock => {
+            set_locked_internal(app, core, true);
+            IpcResponse::Ok
+        }
+
+        IpcRequest::RequestApproval {
+            project_path,
+            manifest_toml,
+            source_label,
+        } => handle_request_approval(app, core, &project_path, &manifest_toml, &source_label),
+
+        IpcRequest::ResolveRun {
+            project_path,
+            manifest_toml,
+        } => handle_resolve_run(core, &project_path, &manifest_toml),
+
+        IpcRequest::ReportRun {
+            project_name,
+            project_path,
+            profile_slugs,
+            command_preview,
+            redaction_count,
+            mounted_files,
+        } => {
+            let Ok(store) = core.store.lock() else {
+                return err_resp("lock", "store mutex poisoned");
+            };
+            let now = now_iso();
+            if let Ok(Some(mut proj)) = store.find_project_by_path(&project_path) {
+                proj.last_used_at = now.clone();
+                let _ = store.upsert_project(&proj);
+            }
+            let kind = if redaction_count > 0 {
+                ActivityType::Redaction
+            } else {
+                ActivityType::SilentRun
+            };
+            let summary = if redaction_count > 0 {
+                format!("{command_preview} · 拦截 {redaction_count} 处明文")
+            } else if mounted_files > 0 {
+                format!("{command_preview} · 挂载 {mounted_files} 个临时文件")
+            } else {
+                command_preview
+            };
+            let _ = store.append_activity(&ActivityEntry {
+                id: new_id("act"),
+                timestamp: now,
+                kind,
+                project_name: Some(project_name),
+                profile_slugs,
+                summary,
+                redaction_count: (redaction_count > 0).then_some(redaction_count),
+            });
+            drop(store);
+            emit_state_changed(app);
+            IpcResponse::Ok
+        }
+
+        IpcRequest::ExportEnv { project_path } => {
+            let Some(vmk) = core.current_vmk() else {
+                return err_resp("vault_locked", "金库已锁定，请先解锁");
+            };
+            let Ok(store) = core.store.lock() else {
+                return err_resp("lock", "store mutex poisoned");
+            };
+            let Ok(Some(proj)) = store.find_project_by_path(&project_path) else {
+                return err_resp("not_found", "项目尚未绑定");
+            };
+            match store.export_project_env(&vmk, &proj.id) {
+                Ok(_) => {
+                    drop(store);
+                    emit_state_changed(app);
+                    IpcResponse::Ok
+                }
+                Err(e) => err_resp("export_error", e.to_string()),
+            }
+        }
+
+        IpcRequest::CleanEnv { project_path } => {
+            let Ok(store) = core.store.lock() else {
+                return err_resp("lock", "store mutex poisoned");
+            };
+            let Ok(Some(proj)) = store.find_project_by_path(&project_path) else {
+                return err_resp("not_found", "项目尚未绑定");
+            };
+            match store.clean_project_env(&proj.id) {
+                Ok(_) => {
+                    drop(store);
+                    emit_state_changed(app);
+                    IpcResponse::Ok
+                }
+                Err(e) => err_resp("clean_error", e.to_string()),
+            }
+        }
+    }
+}
+
+fn handle_request_approval(
+    app: &AppHandle,
+    core: &Arc<DaemonCore>,
+    project_path: &str,
+    manifest_toml: &str,
+    source_label: &str,
+) -> IpcResponse {
+    let manifest = match ForkManifest::parse(manifest_toml) {
+        Ok(m) => m,
+        Err(e) => return err_resp("manifest_error", e.to_string()),
+    };
+    let requested_slots = match manifest.resolve_slots() {
+        Ok(s) => s,
+        Err(e) => return err_resp("manifest_error", e.to_string()),
+    };
+
+    let (catalog, existing_proj, biometric_enrolled) = {
+        let Ok(store) = core.store.lock() else {
+            return err_resp("lock", "store mutex poisoned");
+        };
+        let initialized = store.is_initialized().unwrap_or(false);
+        if !initialized {
+            return err_resp("not_initialized", "请先打开 Fork 初始化本地金库");
+        }
+        let cat = match store.list_catalog() {
+            Ok(c) => c,
+            Err(e) => return err_resp("db_error", e.to_string()),
+        };
+        let existing = store.find_project_by_path(project_path).ok().flatten();
+        let enrolled = store.has_os_wrapped_vmk().unwrap_or(false);
+        (cat, existing, enrolled)
+    };
+
+    let mut missing_items: Vec<ApprovalProfileRequest> = Vec::new();
+    let mut covered_slugs: Vec<String> = Vec::new();
+
+    for rs in &requested_slots {
+        let cat_prof = catalog
+            .iter()
+            .find(|c| c.slug == rs.profile_slug)
+            .or_else(|| catalog.iter().find(|c| c.id == rs.profile_slug));
+
+        let Some(cat_prof) = cat_prof else {
+            return err_resp(
+                "profile_not_found",
+                format!("凭证包 '{}' 不存在，请先在 Fork 凭证库中添加", rs.profile_slug),
+            );
+        };
+
+        let already_bound = existing_proj
+            .as_ref()
+            .filter(|p| p.status == ProjectStatus::Active)
+            .and_then(|p| p.bindings.iter().find(|b| b.slot == rs.slot))
+            .is_some_and(|b| {
+                rs.mappings.iter().all(|req_m| {
+                    b.mappings.iter().any(|em| {
+                        em.env_var == req_m.env_var
+                            && em.field_key == req_m.field_key
+                            && em.is_file == req_m.is_file
+                    })
+                })
+            });
+
+        if already_bound {
+            covered_slugs.push(cat_prof.slug.clone());
+        } else {
+            missing_items.push(ApprovalProfileRequest {
+                slot: rs.slot.clone(),
+                requested_profile_id: cat_prof.id.clone(),
+                category: cat_prof.category,
+                reason: None,
+                mappings: rs.mappings.clone(),
+            });
+        }
+    }
+
+    if missing_items.is_empty() {
+        return IpcResponse::Approved {
+            already_bound: true,
+            profile_slugs: covered_slugs,
+        };
+    }
+
+    let request = ApprovalRequest {
+        id: new_id("req"),
+        scenario_key: "cli".into(),
+        project_name: manifest.project.name.clone(),
+        project_path: project_path.to_string(),
+        source_label: if source_label.trim().is_empty() {
+            "fork CLI".to_string()
+        } else {
+            source_label.to_string()
+        },
+        is_incremental: existing_proj.is_some(),
+        items: missing_items,
+        requested_at: now_iso(),
+        available_profiles: catalog,
+        biometric_enrolled,
+    };
+
+    let (tx, rx) = mpsc::channel();
+    if let Err(e) = open_approval_window(app, core, request, Some(tx)) {
+        return err_resp("popup_error", e);
+    }
+
+    match rx.recv_timeout(Duration::from_secs(300)) {
+        Ok(res) => match res.decision {
+            ApprovalDecision::Reject => IpcResponse::Rejected {
+                reason: "用户已拒绝授权".into(),
+            },
+            ApprovalDecision::ApproveBind | ApprovalDecision::AllowOnce => {
+                let slugs: Vec<String> = res
+                    .selected
+                    .iter()
+                    .map(|s| s.slot.clone())
+                    .collect();
+                IpcResponse::Approved {
+                    already_bound: false,
+                    profile_slugs: slugs,
+                }
+            }
+        },
+        Err(_) => IpcResponse::Rejected {
+            reason: "审批弹窗已超时或关闭".into(),
+        },
+    }
+}
+
+fn handle_resolve_run(
+    core: &Arc<DaemonCore>,
+    project_path: &str,
+    manifest_toml: &str,
+) -> IpcResponse {
+    let manifest = match ForkManifest::parse(manifest_toml) {
+        Ok(m) => m,
+        Err(e) => return err_resp("manifest_error", e.to_string()),
+    };
+    let requested_slots = match manifest.resolve_slots() {
+        Ok(s) => s,
+        Err(e) => return err_resp("manifest_error", e.to_string()),
+    };
+
+    let Some(vmk) = core.current_vmk() else {
+        return err_resp("vault_locked", "金库已锁定，请先运行 fork request 或解锁 Fork");
+    };
+
+    let Ok(store) = core.store.lock() else {
+        return err_resp("lock", "store mutex poisoned");
+    };
+
+    let proj_opt = store.find_project_by_path(project_path).ok().flatten();
+    let Some(proj) = proj_opt else {
+        return err_resp("approval_required", "项目尚未授权，需要弹窗审批");
+    };
+
+    if proj.status == ProjectStatus::Paused {
+        return err_resp("project_paused", "项目授权已暂停");
+    }
+
+    let mut env_vars = BTreeMap::new();
+    let mut files = Vec::new();
+    let mut redaction_values = Vec::new();
+    let mut profile_slugs = Vec::new();
+
+    for rs in &requested_slots {
+        let binding: Option<&ProjectProfileBinding> =
+            proj.bindings.iter().find(|b| b.slot == rs.slot);
+        let Some(binding) = binding else {
+            return err_resp(
+                "approval_required",
+                format!("新增凭证槽 '{}' 尚未授权", rs.slot),
+            );
+        };
+
+        let profile = match store.get_profile_by_id(&vmk, &binding.profile_id) {
+            Ok(Some(p)) => p,
+            Ok(None) => return err_resp("not_found", format!("绑定的凭证包 {} 已不存在", binding.profile_id)),
+            Err(e) => return err_resp("decrypt_error", e.to_string()),
+        };
+
+        profile_slugs.push(profile.slug.clone());
+
+        for req_m in &rs.mappings {
+            let mapped = binding.mappings.iter().any(|em| {
+                em.env_var == req_m.env_var
+                    && em.field_key == req_m.field_key
+                    && em.is_file == req_m.is_file
+            });
+            if !mapped {
+                return err_resp(
+                    "approval_required",
+                    format!("新增映射 '{}' 尚未授权", req_m.env_var),
+                );
+            }
+
+            let Some(field) = profile.fields.iter().find(|f| f.key == req_m.field_key) else {
+                return err_resp(
+                    "field_not_found",
+                    format!("凭证包 '{}' 缺少字段 '{}'", profile.slug, req_m.field_key),
+                );
+            };
+
+            if req_m.is_file || field.kind == SecretFieldKind::File {
+                files.push(EphemeralFilePayload {
+                    env_var: req_m.env_var.clone(),
+                    file_name: field
+                        .file_name
+                        .clone()
+                        .unwrap_or_else(|| format!("{}.json", field.key)),
+                    content: field.value.clone(),
+                });
+            } else {
+                if field.kind == SecretFieldKind::Secret {
+                    redaction_values.push(field.value.clone());
+                }
+                env_vars.insert(req_m.env_var.clone(), field.value.clone());
+            }
+        }
+    }
+
+    // Touch last_active timestamp.
+    core.touch();
+
+    IpcResponse::RunReady {
+        payload: ResolvedRunPayload {
+            project_name: proj.name,
+            project_path: proj.path,
+            profile_slugs,
+            env_vars,
+            files,
+            redaction_values,
+        },
+    }
+}
+
+fn err_resp(code: &str, message: impl Into<String>) -> IpcResponse {
+    IpcResponse::Error {
+        code: code.to_string(),
+        message: message.into(),
+    }
+}

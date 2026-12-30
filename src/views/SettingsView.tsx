@@ -4,7 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Fingerprint,
-  RotateCcw,
+  Sparkles,
   Terminal,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -23,9 +23,10 @@ import type {
 interface SettingsViewProps {
   settings: VaultSettings;
   skillClients: SkillClient[];
+  dataDir: string;
   onChangeSettings: (next: VaultSettings) => void;
   onToggleSkillInstall: (clientId: string) => void;
-  onResetDemo: () => void;
+  onTestApproval: () => void;
 }
 
 const LOCK_OPTIONS: { value: AutoLockPolicy; label: string }[] = [
@@ -71,9 +72,10 @@ function MiniForkGlyph({ cutout }: { cutout: boolean }) {
 export function SettingsView({
   settings,
   skillClients,
+  dataDir,
   onChangeSettings,
   onToggleSkillInstall,
-  onResetDemo,
+  onTestApproval,
 }: SettingsViewProps) {
   const [showSkillMd, setShowSkillMd] = useState(false);
   const mac = isMacOS();
@@ -118,7 +120,6 @@ export function SettingsView({
                 <span className="text-[13px] text-zinc-800">
                   {mac ? "Touch ID" : "Windows Hello"}
                 </span>
-                <Badge variant="outline">模拟</Badge>
               </div>
               <Switch
                 checked={settings.biometricEnabled}
@@ -252,13 +253,21 @@ export function SettingsView({
             </div>
           </Card>
 
-          {/* Reset */}
-          <Card className="flex items-center justify-between gap-4 px-5 py-3">
-            <span className="text-[13px] text-zinc-800">演示数据</span>
-            <Button variant="outline" size="sm" onClick={onResetDemo}>
-              <RotateCcw className="h-3.5 w-3.5" />
-              重置
-            </Button>
+          {/* Local data & popup test */}
+          <Card className="divide-y divide-zinc-100">
+            <div className="flex items-center justify-between gap-4 px-5 py-3">
+              <span className="text-[13px] text-zinc-800">金库目录</span>
+              <code className="max-w-[60%] truncate rounded bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600">
+                {dataDir || "-"}
+              </code>
+            </div>
+            <div className="flex items-center justify-between gap-4 px-5 py-3">
+              <span className="text-[13px] text-zinc-800">审批弹窗</span>
+              <Button variant="outline" size="sm" onClick={onTestApproval}>
+                <Sparkles className="h-3.5 w-3.5" />
+                测试弹窗
+              </Button>
+            </div>
           </Card>
         </div>
       </div>

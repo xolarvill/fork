@@ -1,8 +1,12 @@
 import type {
   ApprovalSelection,
   ProjectBinding,
-  SecretProfile,
 } from "@/types/fork";
+
+interface SlugLike {
+  id: string;
+  slug: string;
+}
 
 interface TomlSectionInput {
   projectName: string;
@@ -56,7 +60,7 @@ export function buildForkToml(input: TomlSectionInput): string {
 
 export function projectToForkToml(
   project: ProjectBinding,
-  profiles: SecretProfile[],
+  profiles: SlugLike[],
 ): string {
   const profileMap = new Map(profiles.map((p) => [p.id, p]));
   return buildForkToml({
@@ -72,7 +76,7 @@ export function projectToForkToml(
 export function selectionToForkToml(
   projectName: string,
   selected: ApprovalSelection[],
-  profiles: SecretProfile[],
+  profiles: SlugLike[],
 ): string {
   const profileMap = new Map(profiles.map((p) => [p.id, p]));
   return buildForkToml({
@@ -87,7 +91,7 @@ export function selectionToForkToml(
 
 export function projectToEnvPreview(
   project: ProjectBinding,
-  profiles: SecretProfile[],
+  profiles: { id: string; slug: string; fields: { key: string; kind: string; value: string; fileName?: string }[] }[],
 ): string {
   const profileMap = new Map(profiles.map((p) => [p.id, p]));
   const lines: string[] = [

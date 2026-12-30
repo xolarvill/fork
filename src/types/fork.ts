@@ -10,6 +10,13 @@ export interface SecretField {
   fileName?: string;
 }
 
+export interface SecretFieldMeta {
+  key: string;
+  label: string;
+  kind: SecretFieldKind;
+  fileName?: string;
+}
+
 export interface SecretProfile {
   id: string;
   slug: string;
@@ -17,6 +24,17 @@ export interface SecretProfile {
   category: ProfileCategory;
   description?: string;
   fields: SecretField[];
+  highSensitivity: boolean;
+  updatedAt: string;
+  version: number;
+}
+
+export interface CatalogProfile {
+  id: string;
+  slug: string;
+  name: string;
+  category: ProfileCategory;
+  fields: SecretFieldMeta[];
   highSensitivity: boolean;
   updatedAt: string;
   version: number;
@@ -63,8 +81,9 @@ export interface ApprovalRequest {
   isIncremental: boolean;
   items: ApprovalProfileRequest[];
   requestedAt: string;
-  /** Snapshot of available profiles passed to the floating popup window. */
-  availableProfiles: SecretProfile[];
+  /** Secret-free catalog metadata passed to the floating popup window. */
+  availableProfiles: CatalogProfile[];
+  biometricEnrolled?: boolean;
 }
 
 export type ApprovalDecision = "approve_bind" | "allow_once" | "reject";
@@ -126,6 +145,24 @@ export interface VaultSettings {
   launchAtLogin: boolean;
   closeToTray: boolean;
   trayIconStyle: TrayIconStyle;
+}
+
+export interface VaultStatus {
+  initialized: boolean;
+  locked: boolean;
+  biometricAvailable: boolean;
+  biometricEnrolled: boolean;
+  dataDir: string;
+  ipcEndpoint: string;
+}
+
+export interface DesktopSnapshot {
+  status: VaultStatus;
+  profiles: SecretProfile[];
+  projects: ProjectBinding[];
+  activities: ActivityEntry[];
+  settings: VaultSettings;
+  skillClients: SkillClient[];
 }
 
 export type NavTab = "vault" | "projects" | "activity" | "settings";

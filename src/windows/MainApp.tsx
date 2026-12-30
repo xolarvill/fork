@@ -8,13 +8,10 @@ import {
   LockOpen,
   Minus,
   Settings,
-  Sparkles,
   Square,
   X,
 } from "lucide-react";
 import { ForkLogo } from "@/components/ForkLogo";
-import { Button } from "@/components/ui/button";
-import { MOCK_SCENARIOS } from "@/data/mockSeed";
 import {
   closeCurrentWindow,
   isCurrentWindowMaximized,
@@ -30,7 +27,8 @@ import { ActivityView } from "@/views/ActivityView";
 import { ProjectsView } from "@/views/ProjectsView";
 import { SettingsView } from "@/views/SettingsView";
 import { VaultView } from "@/views/VaultView";
-import { ApprovalPopup } from "@/windows/ApprovalPopup";
+import { LockView } from "@/windows/LockView";
+import { OnboardingView } from "@/windows/OnboardingView";
 
 const NAV_ITEMS: { key: NavTab; label: string; icon: typeof KeyRound }[] = [
   { key: "vault", label: "凭证库", icon: KeyRound },
@@ -41,12 +39,13 @@ const NAV_ITEMS: { key: NavTab; label: string; icon: typeof KeyRound }[] = [
 
 export function MainApp() {
   const [tab, setTab] = useState<NavTab>("vault");
-  const [selectedScenario, setSelectedScenario] = useState(MOCK_SCENARIOS[0].key);
   const [maximized, setMaximized] = useState(false);
   const store = useForkStore();
+  const mac = isMacOS();
+  const inTauri = isTauriRuntime();
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!inTauri) return;
     let unlisten: (() => void) | undefined;
     (async () => {
       setMaximized(await isCurrentWindowMaximized());
@@ -58,17 +57,11 @@ export function MainApp() {
     return () => {
       unlisten?.();
     };
-  }, []);
+  }, [inTauri]);
 
   const handleToggleMaximize = async () => {
     const next = await toggleMaximizeCurrentWindow();
     setMaximized(next);
-  };
-
-  const counts: Partial<Record<NavTab, number>> = {
-    vault: store.profiles.length,
-    projects: store.projects.length,
-    activity: store.activities.length,
   };
 
   const lockPolicyLabel: Record<string, string> = {
@@ -79,8 +72,111 @@ export function MainApp() {
     manual: "手动锁定",
   };
 
-  const mac = isMacOS();
-  const inTauri = isTauriRuntime();
+  const WindowControls = !mac ? (
+    <div
+      data-tauri-drag-region
+      onDoubleClick={() => void handleToggleMaximize()}
+      className="flex h-8 shrink-0 items-center justify-end select-none"
+    >
+      <div className="flex h-full items-stretch">
+        <button
+          type="button"
+          onClick={() => void minimizeCurrentWindow()}
+          className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
+          aria-label="最小化"
+          title="最小化"
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleToggleMaximize()}
+          className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
+          aria-label={maximized ? "还原" : "最大化"}
+          title={maximized ? "还原" : "最大化"}
+        >
+          {maximized ? (
+            <Copy className="h-3 w-3 rotate-90" />
+          ) : (
+            <Square className="h-3 w-3" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => void closeCurrentWindow()}
+          className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-rose-500 hover:text-white cursor-pointer"
+          aria-label="关闭到托盘"
+          title="关闭到托盘"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  ) : (
+    <div
+      data-tauri-drag-region
+      onDoubleClick={() => void handleToggleMaximize()}
+      className="h-6 shrink-0 select-none"
+    />
+  );
+
+  // Full-bleed Onboarding or Locked gate with seamless light window chrome.
+  if (store.loading) {
+    return (
+      <div
+        className={cn(
+          "flex h-screen w-screen flex-col overflow-hidden bg-[#FAFAFA]",
+          !mac && !inTauri && "rounded-[8px] border border-zinc-200/90",
+        )}
+      >
+        {WindowControls}
+        <div className="flex flex-1 items-center justify-center text-xs text-zinc-400">
+          正在加载...
+        </div>
+      </div>
+    );
+  }
+
+  if (!store.status.initialized) {
+    return (
+      <div
+        className={cn(
+          "flex h-screen w-screen flex-col overflow-hidden bg-[#FAFAFA]",
+          !mac && !inTauri && "rounded-[8px] border border-zinc-200/90",
+        )}
+      >
+        {WindowControls}
+        <OnboardingView
+          biometricAvailable={store.status.biometricAvailable}
+          onInitialize={store.initializeVault}
+        />
+      </div>
+    );
+  }
+
+  if (store.status.locked) {
+    return (
+      <div
+        className={cn(
+          "flex h-screen w-screen flex-col overflow-hidden bg-[#FAFAFA]",
+          !mac && !inTauri && "rounded-[8px] border border-zinc-200/90",
+        )}
+      >
+        {WindowControls}
+        <LockView
+          biometricEnrolled={store.status.biometricEnrolled}
+          onUnlockBiometric={store.unlockWithBiometric}
+          onUnlockPassphrase={store.unlockWithPassphrase}
+        />
+      </div>
+    );
+  }
+
+  const counts: Partial<Record<NavTab, number>> = {
+    vault: store.profiles.length,
+    projects: store.projects.length,
+    activity: store.activities.length,
+  };
 
   return (
     <div
@@ -91,7 +187,6 @@ export function MainApp() {
     >
       {/* Minimalist Light Sidebar */}
       <aside className="flex w-[224px] shrink-0 flex-col border-r border-zinc-200/90 bg-[#F5F5F7]">
-        {/* Native macOS traffic light drag space */}
         {mac && (
           <div
             data-tauri-drag-region
@@ -100,7 +195,6 @@ export function MainApp() {
           />
         )}
 
-        {/* Draggable Brand Header */}
         <div
           data-tauri-drag-region
           onDoubleClick={() => void handleToggleMaximize()}
@@ -126,7 +220,6 @@ export function MainApp() {
           </div>
         </div>
 
-        {/* Navigation */}
         <nav className="flex-1 space-y-0.5 px-2.5 py-2">
           {NAV_ITEMS.map((item) => {
             const active = tab === item.key;
@@ -140,7 +233,7 @@ export function MainApp() {
                 className={cn(
                   "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors cursor-pointer",
                   active
-                    ? "bg-white text-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.05)] border border-zinc-200/70"
+                    ? "border border-zinc-200/70 bg-white text-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
                     : "border border-transparent text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900",
                 )}
               >
@@ -157,9 +250,7 @@ export function MainApp() {
                   <span
                     className={cn(
                       "tabular-nums rounded-md px-1.5 py-0 text-[11px] leading-5",
-                      active
-                        ? "bg-zinc-100 text-zinc-700"
-                        : "text-zinc-400",
+                      active ? "bg-zinc-100 text-zinc-700" : "text-zinc-400",
                     )}
                   >
                     {count}
@@ -170,64 +261,26 @@ export function MainApp() {
           })}
         </nav>
 
-        {/* Compact Mock Trigger */}
-        <div className="mx-2.5 mb-2.5 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-zinc-600">
-            <Sparkles className="h-3 w-3 text-zinc-400" />
-            模拟请求
-          </div>
-          <select
-            value={selectedScenario}
-            onChange={(e) => setSelectedScenario(e.target.value)}
-            className="mb-2 h-7 w-full rounded-md border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] text-zinc-700 focus:border-zinc-400 focus:outline-none cursor-pointer"
-          >
-            {MOCK_SCENARIOS.map((sc) => (
-              <option key={sc.key} value={sc.key}>
-                {sc.label}
-              </option>
-            ))}
-          </select>
-          <Button
-            size="sm"
-            className="w-full"
-            onClick={() => void store.triggerMockScenario(selectedScenario)}
-          >
-            发起授权弹窗
-          </Button>
-        </div>
-
-        {/* Vault Lock Toggle */}
         <div className="border-t border-zinc-200/80 px-2.5 py-2.5">
           <button
             type="button"
-            onClick={() => void store.setVaultLocked(!store.vaultLocked)}
-            className={cn(
-              "flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer",
-              store.vaultLocked
-                ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100/80"
-                : "border-zinc-200/80 bg-white text-zinc-700 hover:bg-zinc-50",
-            )}
+            onClick={() => void store.lockVault()}
+            className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-white px-2.5 py-2 text-left text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer"
           >
             <span className="flex items-center gap-2 text-xs font-medium">
-              {store.vaultLocked ? (
-                <Lock className="h-3.5 w-3.5 text-amber-600" />
-              ) : (
-                <LockOpen className="h-3.5 w-3.5 text-emerald-600" />
-              )}
-              {store.vaultLocked ? "已锁定" : "已解锁"}
+              <LockOpen className="h-3.5 w-3.5 text-emerald-600" />
+              已解锁
             </span>
-            <span className="text-[10px] text-zinc-400">
-              {store.vaultLocked
-                ? "解锁"
-                : lockPolicyLabel[store.settings.autoLockPolicy]}
+            <span className="flex items-center gap-1 text-[10px] text-zinc-400">
+              <Lock className="h-2.5 w-2.5" />
+              {lockPolicyLabel[store.settings.autoLockPolicy]}
             </span>
           </button>
         </div>
       </aside>
 
-      {/* Main Content with Seamless Top Drag Bar & Window Controls */}
+      {/* Main Content */}
       <main className="relative flex min-w-0 flex-1 flex-col bg-[#FAFAFA]">
-        {/* Frameless window drag strip (+ Windows-only light controls) */}
         <div
           data-tauri-drag-region
           onDoubleClick={() => void handleToggleMaximize()}
@@ -236,41 +289,7 @@ export function MainApp() {
             mac ? "h-4" : "h-8",
           )}
         >
-          {!mac && (
-            <div className="flex h-full items-stretch">
-              <button
-                type="button"
-                onClick={() => void minimizeCurrentWindow()}
-                className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-                aria-label="最小化"
-                title="最小化"
-              >
-                <Minus className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleToggleMaximize()}
-                className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-                aria-label={maximized ? "还原" : "最大化"}
-                title={maximized ? "还原" : "最大化"}
-              >
-                {maximized ? (
-                  <Copy className="h-3 w-3 rotate-90" />
-                ) : (
-                  <Square className="h-3 w-3" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => void closeCurrentWindow()}
-                className="flex w-11 items-center justify-center text-zinc-500 transition-colors hover:bg-rose-500 hover:text-white cursor-pointer"
-                aria-label="隐藏到托盘"
-                title="隐藏到托盘"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
+          {!mac && WindowControls}
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col">
@@ -280,6 +299,7 @@ export function MainApp() {
               projects={store.projects}
               onUpsertProfile={store.upsertProfile}
               onDeleteProfile={store.deleteProfile}
+              onImportSamples={store.importSamples}
             />
           )}
           {tab === "projects" && (
@@ -288,7 +308,6 @@ export function MainApp() {
               profiles={store.profiles}
               onToggleStatus={store.toggleProjectStatus}
               onRevokeProject={store.revokeProject}
-              onSimulateRun={store.simulateSilentRun}
               onToggleEnvEscapeHatch={store.toggleEnvEscapeHatch}
             />
           )}
@@ -297,14 +316,14 @@ export function MainApp() {
             <SettingsView
               settings={store.settings}
               skillClients={store.skillClients}
-              onChangeSettings={store.setSettings}
+              dataDir={store.status.dataDir}
+              onChangeSettings={store.saveSettings}
               onToggleSkillInstall={store.toggleSkillInstall}
-              onResetDemo={store.resetDemoData}
+              onTestApproval={store.triggerTestApproval}
             />
           )}
         </div>
 
-        {/* Subtle Light Toast */}
         {store.toast && (
           <div className="pointer-events-auto absolute right-6 bottom-6 z-40 flex max-w-sm items-start gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.08)]">
             <span
@@ -336,20 +355,6 @@ export function MainApp() {
             >
               <X className="h-3.5 w-3.5" />
             </button>
-          </div>
-        )}
-
-        {/* Browser-only fallback popup preview */}
-        {store.browserApproval && (
-          <div className="fixed right-5 bottom-5 z-50">
-            <ApprovalPopup
-              inlineRequest={store.browserApproval}
-              inlineLocked={store.vaultLocked}
-              onInlineResolve={(res) => {
-                store.setBrowserApproval(null);
-                store.applyResolution(res);
-              }}
-            />
           </div>
         )}
       </main>

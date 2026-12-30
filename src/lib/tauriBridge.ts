@@ -1,4 +1,13 @@
-import type { ApprovalRequest, ApprovalResolution, TrayIconStyle } from "@/types/fork";
+import type {
+  ApprovalRequest,
+  ApprovalResolution,
+  DesktopSnapshot,
+  SecretProfile,
+  SkillClient,
+  TrayIconStyle,
+  VaultSettings,
+  VaultStatus,
+} from "@/types/fork";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -9,52 +18,70 @@ export function isMacOS(): boolean {
   return /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
+async function coreInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(cmd, args);
+}
+
+export const invokeGetVaultStatus = () => coreInvoke<VaultStatus>("get_vault_status");
+export const invokeGetSnapshot = () => coreInvoke<DesktopSnapshot>("get_snapshot");
+export const invokeInitializeVault = (passphrase: string, enableBiometric: boolean) =>
+  coreInvoke<DesktopSnapshot>("initialize_vault", { passphrase, enableBiometric });
+export const invokeUnlockWithPassphrase = (passphrase: string) =>
+  coreInvoke<DesktopSnapshot>("unlock_with_passphrase", { passphrase });
+export const invokeUnlockWithBiometric = () =>
+  coreInvoke<DesktopSnapshot>("unlock_with_biometric");
+export const invokeLockVault = () => coreInvoke<void>("lock_vault");
+export const invokeUpsertProfile = (profile: SecretProfile, isNew: boolean) =>
+  coreInvoke<DesktopSnapshot>("upsert_profile", { profile, isNew });
+export const invokeDeleteProfile = (id: string) =>
+  coreInvoke<DesktopSnapshot>("delete_profile", { id });
+export const invokeImportSampleProfiles = () =>
+  coreInvoke<DesktopSnapshot>("import_sample_profiles");
+export const invokeToggleProjectStatus = (projectId: string) =>
+  coreInvoke<DesktopSnapshot>("toggle_project_status", { projectId });
+export const invokeRevokeProject = (projectId: string) =>
+  coreInvoke<DesktopSnapshot>("revoke_project", { projectId });
+export const invokeExportProjectEnv = (projectId: string) =>
+  coreInvoke<DesktopSnapshot>("export_project_env", { projectId });
+export const invokeCleanProjectEnv = (projectId: string) =>
+  coreInvoke<DesktopSnapshot>("clean_project_env", { projectId });
+export const invokeSaveSettings = (settings: VaultSettings) =>
+  coreInvoke<DesktopSnapshot>("save_settings", { settings });
+export const invokeToggleSkillInstall = (clientId: string, install: boolean) =>
+  coreInvoke<SkillClient[]>("toggle_skill_install", { clientId, install });
+export const invokeTriggerTestApproval = () =>
+  coreInvoke<void>("trigger_test_approval");
+
 export async function invokeOpenApprovalPopup(
   request: ApprovalRequest,
 ): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("open_approval_popup", { request });
+  await coreInvoke("open_approval_popup", { request });
   return true;
 }
 
 export async function invokeGetPendingApproval(): Promise<ApprovalRequest | null> {
   if (!isTauriRuntime()) return null;
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<ApprovalRequest | null>("get_pending_approval");
+  return coreInvoke<ApprovalRequest | null>("get_pending_approval");
 }
 
 export async function invokeResolveApproval(
   resolution: ApprovalResolution,
 ): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("resolve_approval", { resolution });
+  await coreInvoke("resolve_approval", { resolution });
   return true;
-}
-
-export async function invokeGetVaultLocked(): Promise<boolean> {
-  if (!isTauriRuntime()) return false;
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<boolean>("get_vault_locked");
-}
-
-export async function invokeSetVaultLocked(locked: boolean): Promise<void> {
-  if (!isTauriRuntime()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("set_vault_locked", { locked });
-}
-
-export async function invokeShowMainWindow(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("show_main_window");
 }
 
 export async function invokeSetTrayIconStyle(style: TrayIconStyle): Promise<void> {
   if (!isTauriRuntime()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("set_tray_icon_style", { style });
+  await coreInvoke("set_tray_icon_style", { style });
+}
+
+export async function invokeShowMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await coreInvoke("show_main_window");
 }
 
 export async function minimizeCurrentWindow(): Promise<void> {

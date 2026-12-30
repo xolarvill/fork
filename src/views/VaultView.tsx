@@ -35,6 +35,7 @@ interface VaultViewProps {
   projects: ProjectBinding[];
   onUpsertProfile: (profile: SecretProfile, isNew: boolean) => void;
   onDeleteProfile: (id: string) => void;
+  onImportSamples?: () => void;
 }
 
 const TEMPLATES: {
@@ -97,6 +98,7 @@ export function VaultView({
   projects,
   onUpsertProfile,
   onDeleteProfile,
+  onImportSamples,
 }: VaultViewProps) {
   const [category, setCategory] = useState<ProfileCategory | "all">("all");
   const [query, setQuery] = useState("");
@@ -195,8 +197,26 @@ export function VaultView({
         </div>
 
         {filtered.length === 0 ? (
-          <Card className="flex flex-col items-center justify-center py-16 text-center">
-            <p className="text-sm font-medium text-zinc-500">无匹配凭证</p>
+          <Card className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+            <p className="text-sm font-medium text-zinc-500">
+              {profiles.length === 0 ? "暂无凭证包" : "无匹配凭证"}
+            </p>
+            {profiles.length === 0 && (
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => setEditing({ profile: null, open: true })}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  新建凭证包
+                </Button>
+                {onImportSamples && (
+                  <Button variant="outline" size="sm" onClick={onImportSamples}>
+                    载入示例
+                  </Button>
+                )}
+              </div>
+            )}
           </Card>
         ) : (
           <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">

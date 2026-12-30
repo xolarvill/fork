@@ -13,12 +13,14 @@ import {
 import { ForkLogo } from "@/components/ForkLogo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/primitives";
+import { Checkbox, Input } from "@/components/ui/primitives";
 import { selectionToForkToml } from "@/lib/forkToml";
 import {
   invokeGetPendingApproval,
-  invokeGetVaultLocked,
+  invokeGetVaultStatus,
   invokeResolveApproval,
+  invokeUnlockWithBiometric,
+  invokeUnlockWithPassphrase,
   isMacOS,
   isTauriRuntime,
   listenEvent,
@@ -28,25 +30,13 @@ import type {
   ApprovalDecision,
   ApprovalRequest,
   ApprovalResolution,
-  SecretProfile,
+  CatalogProfile,
 } from "@/types/fork";
 
-interface ApprovalPopupProps {
-  /** Provided when rendered inside a browser-only modal preview fallback. */
-  inlineRequest?: ApprovalRequest;
-  inlineLocked?: boolean;
-  onInlineResolve?: (resolution: ApprovalResolution) => void;
-}
-
-export function ApprovalPopup({
-  inlineRequest,
-  inlineLocked,
-  onInlineResolve,
-}: ApprovalPopupProps) {
-  const [request, setRequest] = useState<ApprovalRequest | null>(
-    inlineRequest ?? null,
-  );
-  const [vaultLocked, setVaultLocked] = useState<boolean>(inlineLocked ?? false);
+export function ApprovalPopup() {
+  const [request, setRequest] = useState<ApprovalRequest | null>(null);
+  const [vaultLocked, setVaultLocked] = useState<boolean>(false);
+  const [biometricEnrolled, setBiometricEnrolled] = useState<boolean>(false);
   const [checkedSlots, setCheckedSlots] = useState<Record<string, boolean>>({});
   const [chosenProfileIds, setChosenProfileIds] = useState<Record<string, string>>(
     {},
@@ -54,12 +44,22 @@ export function ApprovalPopup({
   const [expandedSlots, setExpandedSlots] = useState<Record<string, boolean>>({});
   const [showToml, setShowToml] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [needPassphraseFallback, setNeedPassphraseFallback] = useState(false);
+  const [passphrase, setPassphrase] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const mac = isMacOS();
 
   const hydrateRequest = useCallback((req: ApprovalRequest | null) => {
     setRequest(req);
     setVerifying(false);
     setShowToml(false);
+    setError(null);
+    setNeedPassphraseFallback(false);
+    setPassphrase("");
     if (!req) return;
+    if (typeof req.biometricEnrolled === "boolean") {
+      setBiometricEnrolled(req.biometricEnrolled);
+    }
     const checks: Record<string, boolean> = {};
     const chosen: Record<string, string> = {};
     const expanded: Record<string, boolean> = {};
@@ -74,24 +74,19 @@ export function ApprovalPopup({
   }, []);
 
   useEffect(() => {
-    if (inlineRequest) {
-      hydrateRequest(inlineRequest);
-      setVaultLocked(!!inlineLocked);
-      return;
-    }
-
     let disposed = false;
     const unsubs: Array<() => void> = [];
 
     (async () => {
       if (isTauriRuntime()) {
-        const [pending, locked] = await Promise.all([
+        const [pending, status] = await Promise.all([
           invokeGetPendingApproval(),
-          invokeGetVaultLocked(),
+          invokeGetVaultStatus(),
         ]);
         if (!disposed) {
           hydrateRequest(pending);
-          setVaultLocked(locked);
+          setVaultLocked(status.locked);
+          setBiometricEnrolled(status.biometricEnrolled);
         }
       }
 
@@ -111,9 +106,9 @@ export function ApprovalPopup({
       disposed = true;
       unsubs.forEach((fn) => fn());
     };
-  }, [inlineRequest, inlineLocked, hydrateRequest]);
+  }, [hydrateRequest]);
 
-  const profiles: SecretProfile[] = request?.availableProfiles ?? [];
+  const profiles: CatalogProfile[] = request?.availableProfiles ?? [];
   const profileMap = useMemo(
     () => new Map(profiles.map((p) => [p.id, p])),
     [profiles],
@@ -134,46 +129,88 @@ export function ApprovalPopup({
     return selectedItems.some((s) => profileMap.get(s.profileId)?.highSensitivity);
   }, [selectedItems, profileMap]);
 
-  const needsBiometric = vaultLocked || hasHighSensitivity;
+  const needsAuth = vaultLocked || hasHighSensitivity;
+
+  const commitResolution = useCallback(
+    async (decision: ApprovalDecision, unlockedDuring: boolean) => {
+      if (!request) return;
+      const resolution: ApprovalResolution = {
+        requestId: request.id,
+        decision,
+        projectName: request.projectName,
+        projectPath: request.projectPath,
+        sourceLabel: request.sourceLabel,
+        isIncremental: request.isIncremental,
+        selected: selectedItems,
+        unlockedDuringApproval: unlockedDuring,
+        resolvedAt: new Date().toISOString(),
+      };
+      await invokeResolveApproval(resolution);
+    },
+    [request, selectedItems],
+  );
 
   const finalize = useCallback(
     async (decision: ApprovalDecision) => {
       if (!request || verifying) return;
+      setError(null);
 
-      const doResolve = async (unlockedDuring: boolean) => {
-        const resolution: ApprovalResolution = {
-          requestId: request.id,
-          decision,
-          projectName: request.projectName,
-          projectPath: request.projectPath,
-          sourceLabel: request.sourceLabel,
-          isIncremental: request.isIncremental,
-          selected: selectedItems,
-          unlockedDuringApproval: unlockedDuring,
-          resolvedAt: new Date().toISOString(),
-        };
-        if (onInlineResolve) {
-          onInlineResolve(resolution);
-        } else {
-          await invokeResolveApproval(resolution);
-        }
-        setVerifying(false);
-      };
-
-      if (decision !== "reject" && needsBiometric) {
-        setVerifying(true);
-        window.setTimeout(() => {
-          void doResolve(vaultLocked);
-        }, 480);
+      if (decision === "reject") {
+        await commitResolution("reject", false);
         return;
       }
 
-      await doResolve(false);
+      if (!needsAuth) {
+        await commitResolution(decision, false);
+        return;
+      }
+
+      // If locked & no biometric enrolled, show inline passphrase input.
+      if (!biometricEnrolled && !needPassphraseFallback) {
+        setNeedPassphraseFallback(true);
+        return;
+      }
+
+      if (needPassphraseFallback) {
+        if (!passphrase) {
+          setError("请输入主密码");
+          return;
+        }
+        setVerifying(true);
+        try {
+          await invokeUnlockWithPassphrase(passphrase);
+          await commitResolution(decision, true);
+        } catch (err) {
+          setError(String(err));
+        } finally {
+          setVerifying(false);
+        }
+        return;
+      }
+
+      setVerifying(true);
+      try {
+        await invokeUnlockWithBiometric();
+        await commitResolution(decision, vaultLocked);
+      } catch (err) {
+        setError(String(err));
+        setNeedPassphraseFallback(true);
+      } finally {
+        setVerifying(false);
+      }
     },
-    [request, verifying, selectedItems, needsBiometric, vaultLocked, onInlineResolve],
+    [
+      request,
+      verifying,
+      needsAuth,
+      biometricEnrolled,
+      needPassphraseFallback,
+      passphrase,
+      vaultLocked,
+      commitResolution,
+    ],
   );
 
-  // Keyboard shortcuts: Esc rejects, Enter approves
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!request) return;
@@ -207,14 +244,12 @@ export function ApprovalPopup({
   return (
     <div
       className={cn(
-        "flex flex-col overflow-hidden bg-white text-zinc-900",
-        inlineRequest
-          ? "h-[540px] w-[440px] rounded-2xl border border-zinc-200 shadow-[0_20px_60px_rgba(0,0,0,0.16)]"
-          : isMacOS()
-            ? "h-screen w-screen rounded-2xl border border-zinc-200"
-            : isTauriRuntime()
-              ? "h-screen w-screen"
-              : "h-screen w-screen rounded-[8px] border border-zinc-200",
+        "flex h-screen w-screen flex-col overflow-hidden bg-white text-zinc-900",
+        isMacOS()
+          ? "rounded-2xl border border-zinc-200"
+          : isTauriRuntime()
+            ? ""
+            : "rounded-[8px] border border-zinc-200",
       )}
     >
       {/* Draggable header */}
@@ -272,9 +307,7 @@ export function ApprovalPopup({
         <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500">
           {request.projectPath}
         </p>
-        <p className="mt-1 text-[11px] text-zinc-500">
-          {request.sourceLabel}
-        </p>
+        <p className="mt-1 text-[11px] text-zinc-500">{request.sourceLabel}</p>
       </div>
 
       {/* Scrollable profile checklist */}
@@ -339,10 +372,6 @@ export function ApprovalPopup({
                     )}
                   </div>
 
-                  {item.reason && (
-                    <p className="mt-0.5 text-[11px] text-zinc-500">{item.reason}</p>
-                  )}
-
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     {alternatives.length > 1 ? (
                       <select
@@ -358,7 +387,7 @@ export function ApprovalPopup({
                       >
                         {alternatives.map((alt) => (
                           <option key={alt.id} value={alt.id}>
-                            切换：{alt.slug}（{alt.name}）
+                            切换：{alt.slug}
                           </option>
                         ))}
                       </select>
@@ -369,7 +398,7 @@ export function ApprovalPopup({
                     )}
                     <span className="text-[11px] text-zinc-400">
                       {item.mappings.length} 个映射
-                      {fileCount > 0 ? ` · 含 ${fileCount} 临时文件` : ""}
+                      {fileCount > 0 ? ` · ${fileCount} 临时文件` : ""}
                     </span>
                   </div>
                 </div>
@@ -408,7 +437,6 @@ export function ApprovalPopup({
           );
         })}
 
-        {/* Collapsible fork.toml preview */}
         <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60">
           <button
             type="button"
@@ -426,19 +454,41 @@ export function ApprovalPopup({
             )}
           </button>
           {showToml && (
-            <pre className="overflow-x-auto border-t border-zinc-200/70 bg-white px-3 py-2 font-mono text-[10px] leading-relaxed text-zinc-700 rounded-b-xl">
+            <pre className="overflow-x-auto rounded-b-xl border-t border-zinc-200/70 bg-white px-3 py-2 font-mono text-[10px] leading-relaxed text-zinc-700">
               {tomlPreview || "# 未勾选任何凭证包"}
             </pre>
           )}
         </div>
       </div>
 
-      {/* Inline simulated biometric state */}
+      {/* Inline auth feedback / fallback */}
+      {needPassphraseFallback && needsAuth && (
+        <div className="shrink-0 border-t border-zinc-200 bg-zinc-50 px-4 py-2">
+          <Input
+            type="password"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            placeholder="输入主密码以解锁并批准"
+            autoFocus
+          />
+        </div>
+      )}
+
+      {error && (
+        <div className="shrink-0 border-t border-rose-200 bg-rose-50 px-4 py-1.5 text-[11px] text-rose-700">
+          {error}
+        </div>
+      )}
+
       {verifying && (
         <div className="shrink-0 border-t border-emerald-100 bg-emerald-50/90 px-4 py-2 text-center text-xs font-medium text-emerald-800">
           <span className="inline-flex items-center gap-1.5">
             <Fingerprint className="h-3.5 w-3.5 animate-pulse" />
-            Windows Hello 验证中...
+            {needPassphraseFallback
+              ? "正在解锁..."
+              : mac
+                ? "Touch ID 验证中..."
+                : "Windows Hello 验证中..."}
           </span>
         </div>
       )}
@@ -468,8 +518,8 @@ export function ApprovalPopup({
               disabled={selectedItems.length === 0 || verifying}
               onClick={() => void finalize("approve_bind")}
             >
-              {needsBiometric && <Fingerprint className="h-3.5 w-3.5" />}
-              {needsBiometric
+              {needsAuth && <Fingerprint className="h-3.5 w-3.5" />}
+              {needsAuth
                 ? `解锁并批准 (${selectedItems.length})`
                 : `批准并绑定 (${selectedItems.length})`}
             </Button>

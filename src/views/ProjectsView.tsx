@@ -6,7 +6,6 @@ import {
   FileCode2,
   FileOutput,
   FolderGit2,
-  Play,
   ShieldOff,
   Trash2,
 } from "lucide-react";
@@ -23,7 +22,6 @@ interface ProjectsViewProps {
   profiles: SecretProfile[];
   onToggleStatus: (projectId: string) => void;
   onRevokeProject: (projectId: string) => void;
-  onSimulateRun: (projectId: string) => void;
   onToggleEnvEscapeHatch: (projectId: string) => void;
 }
 
@@ -32,7 +30,6 @@ export function ProjectsView({
   profiles,
   onToggleStatus,
   onRevokeProject,
-  onSimulateRun,
   onToggleEnvEscapeHatch,
 }: ProjectsViewProps) {
   const [tomlModal, setTomlModal] = useState<ProjectBinding | null>(null);
@@ -177,14 +174,6 @@ export function ProjectsView({
                       >
                         <FileCode2 className="h-3.5 w-3.5" />
                         查看 fork.toml
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onSimulateRun(proj.id)}
-                      >
-                        <Play className="h-3 w-3" />
-                        模拟静默运行
                       </Button>
                     </div>
 

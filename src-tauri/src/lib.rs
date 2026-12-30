@@ -1,17 +1,100 @@
-use std::sync::Mutex;
-#[cfg(not(target_os = "macos"))]
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+mod ipc_server;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use fork_core::ipc::ipc_endpoint;
+use fork_core::models::{
+    new_id, now_iso, ActivityEntry, ActivityType, ApprovalDecision, ApprovalProfileRequest,
+    ApprovalRequest, ApprovalResolution, AutoLockPolicy, DesktopSnapshot,
+    ProjectBinding, ProjectProfileBinding, ProjectStatus, SecretProfile, SkillClient,
+    VaultSettings, VaultStatus,
+};
+use fork_core::{default_data_dir, os_auth, skills, VaultKey, VaultStore};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
 };
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 
-pub struct AppState {
-    pub vault_locked: Mutex<bool>,
-    pub pending_approval: Mutex<Option<serde_json::Value>>,
+pub struct PendingApprovalSlot {
+    pub request: ApprovalRequest,
+    pub responder: Option<mpsc::Sender<ApprovalResolution>>,
+}
+
+pub struct DaemonCore {
+    pub store: Mutex<VaultStore>,
+    pub vmk: Mutex<Option<VaultKey>>,
+    pub last_active: Mutex<Instant>,
+    pub pending_approval: Mutex<Option<PendingApprovalSlot>>,
+    pub quitting: AtomicBool,
     pub toggle_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub tray_icon_style: Mutex<String>,
+    pub ipc_endpoint: String,
+    pub data_dir: String,
+}
+
+impl DaemonCore {
+    pub fn touch(&self) {
+        if let Ok(mut guard) = self.last_active.lock() {
+            *guard = Instant::now();
+        }
+    }
+
+    pub fn current_vmk(&self) -> Option<VaultKey> {
+        self.vmk.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.vmk.lock().map(|g| g.is_none()).unwrap_or(true)
+    }
+
+    pub fn vault_status(&self) -> Result<VaultStatus, String> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|e| format!("store lock error: {e}"))?;
+        let initialized = store.is_initialized().map_err(|e| e.to_string())?;
+        let biometric_enrolled = store.has_os_wrapped_vmk().map_err(|e| e.to_string())?;
+        Ok(VaultStatus {
+            initialized,
+            locked: self.is_locked(),
+            biometric_available: os_auth::biometric_available(),
+            biometric_enrolled,
+            data_dir: self.data_dir.clone(),
+            ipc_endpoint: self.ipc_endpoint.clone(),
+        })
+    }
+
+    pub fn snapshot(&self) -> Result<DesktopSnapshot, String> {
+        let status = self.vault_status()?;
+        let vmk = self.current_vmk();
+        let store = self
+            .store
+            .lock()
+            .map_err(|e| format!("store lock error: {e}"))?;
+        let profiles = match &vmk {
+            Some(k) => store.list_profiles(k).map_err(|e| e.to_string())?,
+            None => Vec::new(),
+        };
+        let projects = store.list_projects().map_err(|e| e.to_string())?;
+        let activities = store.list_activities(200).map_err(|e| e.to_string())?;
+        let settings = store.get_settings().map_err(|e| e.to_string())?;
+        let skill_clients = skills::list_skill_clients();
+
+        Ok(DesktopSnapshot {
+            status,
+            profiles,
+            projects,
+            activities,
+            settings,
+            skill_clients,
+        })
+    }
 }
 
 fn lock_menu_label(locked: bool) -> &'static str {
@@ -22,20 +105,57 @@ fn lock_menu_label(locked: bool) -> &'static str {
     }
 }
 
-fn update_tray_lock_label(state: &State<'_, AppState>, locked: bool) {
-    if let Ok(guard) = state.toggle_lock_item.lock() {
+fn update_tray_lock_label(core: &DaemonCore, locked: bool) {
+    if let Ok(guard) = core.toggle_lock_item.lock() {
         if let Some(item) = guard.as_ref() {
             let _ = item.set_text(lock_menu_label(locked));
         }
     }
 }
 
-fn focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+pub fn set_locked_internal(app: &AppHandle, core: &DaemonCore, locked: bool) {
+    if locked {
+        if let Ok(mut guard) = core.vmk.lock() {
+            *guard = None;
+        }
     }
+    update_tray_lock_label(core, locked);
+    let _ = app.emit("vault:lock-changed", locked);
+}
+
+pub fn check_auto_lock(app: &AppHandle, core: &DaemonCore) {
+    if core.is_locked() {
+        return;
+    }
+    let policy = core
+        .store
+        .lock()
+        .ok()
+        .and_then(|s| s.get_settings().ok())
+        .map(|s| s.auto_lock_policy)
+        .unwrap_or_default();
+
+    let max_idle = match policy {
+        AutoLockPolicy::FourHours => Some(Duration::from_secs(4 * 3600)),
+        AutoLockPolicy::EightHours => Some(Duration::from_secs(8 * 3600)),
+        AutoLockPolicy::TwentyFourHours => Some(Duration::from_secs(24 * 3600)),
+        AutoLockPolicy::ScreenLock | AutoLockPolicy::Manual => None,
+    };
+
+    if let Some(limit) = max_idle {
+        let elapsed = core
+            .last_active
+            .lock()
+            .map(|t| t.elapsed())
+            .unwrap_or(Duration::ZERO);
+        if elapsed >= limit {
+            set_locked_internal(app, core, true);
+        }
+    }
+}
+
+pub fn emit_state_changed(app: &AppHandle) {
+    let _ = app.emit("fork:state-changed", ());
 }
 
 #[cfg(target_os = "macos")]
@@ -46,7 +166,6 @@ fn apply_macos_rounded_corners(ns_window_ptr: *mut std::ffi::c_void, radius: f64
     if ns_window_ptr.is_null() {
         return;
     }
-    // SAFETY: Tauri returns a valid NSWindow pointer on macOS for live windows.
     let ns_window = unsafe { &*(ns_window_ptr as *const NSWindow) };
     ns_window.setOpaque(false);
     ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
@@ -144,138 +263,6 @@ fn windows_taskbar_is_light() -> bool {
     status == 0 && data == 1
 }
 
-fn position_approval_bottom_right(window: &tauri::WebviewWindow) {
-    if let Ok(Some(monitor)) = window.primary_monitor() {
-        let work_size = monitor.size();
-        let monitor_pos = monitor.position();
-        let scale = monitor.scale_factor();
-
-        let margin_right = (16.0 * scale) as i32;
-        let margin_bottom = (56.0 * scale) as i32;
-
-        let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize {
-            width: (440.0 * scale) as u32,
-            height: (540.0 * scale) as u32,
-        });
-
-        let x = monitor_pos.x + (work_size.width as i32) - (win_size.width as i32) - margin_right;
-        let y = monitor_pos.y + (work_size.height as i32) - (win_size.height as i32) - margin_bottom;
-
-        let _ = window.set_position(PhysicalPosition::new(x.max(monitor_pos.x), y.max(monitor_pos.y)));
-    }
-}
-
-#[tauri::command]
-fn open_approval_popup(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    request: serde_json::Value,
-) -> Result<(), String> {
-    {
-        let mut pending = state
-            .pending_approval
-            .lock()
-            .map_err(|e| format!("state lock error: {e}"))?;
-        *pending = Some(request.clone());
-    }
-
-    if let Some(window) = app.get_webview_window("approval") {
-        position_approval_bottom_right(&window);
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        #[cfg(target_os = "macos")]
-        if let Ok(ptr) = window.ns_window() {
-            apply_macos_rounded_corners(ptr, 16.0);
-        }
-        #[cfg(target_os = "windows")]
-        if let Ok(hwnd) = window.hwnd() {
-            apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, true);
-        }
-    }
-
-    app.emit("approval:updated", request)
-        .map_err(|e| format!("emit error: {e}"))?;
-    Ok(())
-}
-
-#[tauri::command]
-fn get_pending_approval(state: State<'_, AppState>) -> Result<Option<serde_json::Value>, String> {
-    let pending = state
-        .pending_approval
-        .lock()
-        .map_err(|e| format!("state lock error: {e}"))?;
-    Ok(pending.clone())
-}
-
-#[tauri::command]
-fn resolve_approval(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    resolution: serde_json::Value,
-) -> Result<(), String> {
-    {
-        let mut pending = state
-            .pending_approval
-            .lock()
-            .map_err(|e| format!("state lock error: {e}"))?;
-        *pending = None;
-    }
-
-    let unlocked_during = resolution
-        .get("unlockedDuringApproval")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-
-    if unlocked_during {
-        {
-            let mut locked = state
-                .vault_locked
-                .lock()
-                .map_err(|e| format!("state lock error: {e}"))?;
-            *locked = false;
-        }
-        update_tray_lock_label(&state, false);
-        let _ = app.emit("vault:lock-changed", false);
-    }
-
-    if let Some(window) = app.get_webview_window("approval") {
-        let _ = window.hide();
-    }
-
-    app.emit("approval:resolved", resolution)
-        .map_err(|e| format!("emit error: {e}"))?;
-    Ok(())
-}
-
-#[tauri::command]
-fn get_vault_locked(state: State<'_, AppState>) -> Result<bool, String> {
-    let locked = state
-        .vault_locked
-        .lock()
-        .map_err(|e| format!("state lock error: {e}"))?;
-    Ok(*locked)
-}
-
-#[tauri::command]
-fn set_vault_locked(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    locked: bool,
-) -> Result<(), String> {
-    {
-        let mut guard = state
-            .vault_locked
-            .lock()
-            .map_err(|e| format!("state lock error: {e}"))?;
-        *guard = locked;
-    }
-    update_tray_lock_label(&state, locked);
-    app.emit("vault:lock-changed", locked)
-        .map_err(|e| format!("emit error: {e}"))?;
-    Ok(())
-}
-
 fn load_tray_icon(style: &str) -> tauri::Result<tauri::image::Image<'static>> {
     let bytes: &[u8] = if style == "cutout" {
         include_bytes!("../icons/tray-template-cutout.png")
@@ -330,14 +317,712 @@ fn apply_tray_icon_style(app: &AppHandle, style: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn decorate_main_window(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        let rounded = !window.is_maximized().unwrap_or(false);
+        apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, rounded);
+    }
+}
+
+/// On-demand window creation: zero WebViews remain in RAM when closed to tray.
+fn ensure_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        decorate_main_window(&window);
+        return;
+    }
+
+    let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Fork")
+        .inner_size(1080.0, 720.0)
+        .min_inner_size(880.0, 600.0)
+        .center()
+        .resizable(true)
+        .shadow(true)
+        .background_color(tauri::window::Color(0xFA, 0xFA, 0xFA, 0xFF));
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .decorations(true)
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(16.0, 22.0));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.decorations(false);
+    }
+
+    if let Ok(window) = builder.build() {
+        decorate_main_window(&window);
+        let _ = window.set_focus();
+    }
+}
+
+fn position_approval_bottom_right(window: &tauri::WebviewWindow) {
+    if let Ok(Some(monitor)) = window.primary_monitor() {
+        let work_size = monitor.size();
+        let monitor_pos = monitor.position();
+        let scale = monitor.scale_factor();
+
+        let margin_right = (16.0 * scale) as i32;
+        let margin_bottom = (56.0 * scale) as i32;
+
+        let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize {
+            width: (440.0 * scale) as u32,
+            height: (540.0 * scale) as u32,
+        });
+
+        let x = monitor_pos.x + (work_size.width as i32) - (win_size.width as i32) - margin_right;
+        let y = monitor_pos.y + (work_size.height as i32) - (win_size.height as i32) - margin_bottom;
+
+        let _ = window.set_position(PhysicalPosition::new(x.max(monitor_pos.x), y.max(monitor_pos.y)));
+    }
+}
+
+pub fn open_approval_window(
+    app: &AppHandle,
+    core: &Arc<DaemonCore>,
+    request: ApprovalRequest,
+    responder: Option<mpsc::Sender<ApprovalResolution>>,
+) -> Result<(), String> {
+    {
+        let mut pending = core
+            .pending_approval
+            .lock()
+            .map_err(|e| format!("state lock error: {e}"))?;
+        if let Some(prev) = pending.take() {
+            if let Some(tx) = prev.responder {
+                let _ = tx.send(ApprovalResolution {
+                    request_id: prev.request.id,
+                    decision: ApprovalDecision::Reject,
+                    project_name: prev.request.project_name,
+                    project_path: prev.request.project_path,
+                    source_label: prev.request.source_label,
+                    is_incremental: prev.request.is_incremental,
+                    selected: Vec::new(),
+                    unlocked_during_approval: false,
+                    resolved_at: now_iso(),
+                });
+            }
+        }
+        *pending = Some(PendingApprovalSlot {
+            request: request.clone(),
+            responder,
+        });
+    }
+
+    if let Some(window) = app.get_webview_window("approval") {
+        position_approval_bottom_right(&window);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        if let Ok(ptr) = window.ns_window() {
+            apply_macos_rounded_corners(ptr, 16.0);
+        }
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = window.hwnd() {
+            apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, true);
+        }
+        let _ = app.emit("approval:updated", request);
+        return Ok(());
+    }
+
+    let window = WebviewWindowBuilder::new(
+        app,
+        "approval",
+        WebviewUrl::App("index.html?window=approval".into()),
+    )
+    .title("Fork 授权请求")
+    .inner_size(440.0, 540.0)
+    .resizable(false)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(true)
+    .visible(false)
+    .background_color(tauri::window::Color(0xFF, 0xFF, 0xFF, 0xFF))
+    .build()
+    .map_err(|e| format!("failed to create approval window: {e}"))?;
+
+    position_approval_bottom_right(&window);
+    #[cfg(target_os = "macos")]
+    if let Ok(ptr) = window.ns_window() {
+        apply_macos_rounded_corners(ptr, 16.0);
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, true);
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+fn persist_approval_resolution(core: &Arc<DaemonCore>, res: &ApprovalResolution) {
+    let Ok(store) = core.store.lock() else {
+        return;
+    };
+    let catalog = store.list_catalog().unwrap_or_default();
+    let slugs: Vec<String> = res
+        .selected
+        .iter()
+        .map(|s| {
+            catalog
+                .iter()
+                .find(|c| c.id == s.profile_id)
+                .map(|c| c.slug.clone())
+                .unwrap_or_else(|| s.slot.clone())
+        })
+        .collect();
+
+    match res.decision {
+        ApprovalDecision::Reject => {
+            let _ = store.append_activity(&ActivityEntry {
+                id: new_id("act"),
+                timestamp: res.resolved_at.clone(),
+                kind: ActivityType::Rejected,
+                project_name: Some(res.project_name.clone()),
+                profile_slugs: slugs,
+                summary: format!("已拒绝 · {}", res.source_label),
+                redaction_count: None,
+            });
+        }
+        ApprovalDecision::AllowOnce => {
+            let _ = store.append_activity(&ActivityEntry {
+                id: new_id("act"),
+                timestamp: res.resolved_at.clone(),
+                kind: ActivityType::Once,
+                project_name: Some(res.project_name.clone()),
+                profile_slugs: slugs.clone(),
+                summary: format!("仅本次允许 {} 项", slugs.len()),
+                redaction_count: None,
+            });
+        }
+        ApprovalDecision::ApproveBind => {
+            let existing = store.find_project_by_path(&res.project_path).ok().flatten();
+            let proj = match existing {
+                None => ProjectBinding {
+                    id: new_id("proj"),
+                    name: res.project_name.clone(),
+                    path: res.project_path.clone(),
+                    status: ProjectStatus::Active,
+                    bindings: res
+                        .selected
+                        .iter()
+                        .map(|s| ProjectProfileBinding {
+                            slot: s.slot.clone(),
+                            profile_id: s.profile_id.clone(),
+                            mappings: s.mappings.clone(),
+                        })
+                        .collect(),
+                    has_local_env_copy: false,
+                    local_env_path: None,
+                    last_used_at: res.resolved_at.clone(),
+                    approved_at: res.resolved_at.clone(),
+                },
+                Some(mut p) => {
+                    for s in &res.selected {
+                        let item = ProjectProfileBinding {
+                            slot: s.slot.clone(),
+                            profile_id: s.profile_id.clone(),
+                            mappings: s.mappings.clone(),
+                        };
+                        if let Some(idx) = p.bindings.iter().position(|b| b.slot == s.slot) {
+                            p.bindings[idx] = item;
+                        } else {
+                            p.bindings.push(item);
+                        }
+                    }
+                    p.status = ProjectStatus::Active;
+                    p.last_used_at = res.resolved_at.clone();
+                    p.approved_at = res.resolved_at.clone();
+                    p
+                }
+            };
+            let _ = store.upsert_project(&proj);
+            let _ = store.append_activity(&ActivityEntry {
+                id: new_id("act"),
+                timestamp: res.resolved_at.clone(),
+                kind: ActivityType::Approval,
+                project_name: Some(res.project_name.clone()),
+                profile_slugs: slugs.clone(),
+                summary: format!(
+                    "{}绑定 {} 项 · {}",
+                    if res.is_incremental { "增量" } else { "批量" },
+                    slugs.len(),
+                    res.source_label
+                ),
+                redaction_count: None,
+            });
+        }
+    }
+}
+
+fn finish_pending_approval(
+    app: &AppHandle,
+    core: &Arc<DaemonCore>,
+    res: ApprovalResolution,
+    close_window: bool,
+) {
+    let responder = core
+        .pending_approval
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .and_then(|slot| slot.responder);
+
+    if res.unlocked_during_approval {
+        core.touch();
+        set_locked_internal(app, core, false);
+    }
+
+    // Do not persist demo-only approvals that reference fake profiles.
+    if res.project_path != "DEMO" {
+        persist_approval_resolution(core, &res);
+    }
+
+    if let Some(tx) = responder {
+        let _ = tx.send(res.clone());
+    }
+
+    if close_window {
+        if let Some(window) = app.get_webview_window("approval") {
+            let _ = window.destroy();
+        }
+    }
+
+    let _ = app.emit("approval:resolved", res);
+    emit_state_changed(app);
+}
+
+// ---------------------------------------------------------------------------
+// Tauri Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn get_vault_status(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+) -> Result<VaultStatus, String> {
+    check_auto_lock(&app, core.inner());
+    core.vault_status()
+}
+
+#[tauri::command]
+fn get_snapshot(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+) -> Result<DesktopSnapshot, String> {
+    check_auto_lock(&app, core.inner());
+    core.snapshot()
+}
+
+#[tauri::command]
+fn initialize_vault(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    passphrase: String,
+    enable_biometric: bool,
+) -> Result<DesktopSnapshot, String> {
+    let vmk = {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        let key = store.initialize(&passphrase).map_err(|e| e.to_string())?;
+        if enable_biometric && os_auth::biometric_available() {
+            if let Ok(sealed) = os_auth::os_protect_bytes(key.as_bytes()) {
+                let _ = store.save_os_wrapped_vmk(&sealed);
+            }
+        }
+        let mut settings = store.get_settings().unwrap_or_default();
+        settings.biometric_enabled = enable_biometric;
+        let _ = store.save_settings(&settings);
+        let _ = store.append_activity(&ActivityEntry {
+            id: new_id("act"),
+            timestamp: now_iso(),
+            kind: ActivityType::Vault,
+            project_name: None,
+            profile_slugs: Vec::new(),
+            summary: "初始化本地加密金库".into(),
+            redaction_count: None,
+        });
+        key
+    };
+    {
+        let mut guard = core.vmk.lock().map_err(|e| e.to_string())?;
+        *guard = Some(vmk);
+    }
+    core.touch();
+    set_locked_internal(&app, core.inner(), false);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn unlock_with_passphrase(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    passphrase: String,
+) -> Result<DesktopSnapshot, String> {
+    let vmk = {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        store
+            .unlock_with_passphrase(&passphrase)
+            .map_err(|e| match e {
+                fork_core::ForkError::InvalidPassphrase => "主密码不正确".to_string(),
+                other => other.to_string(),
+            })?
+    };
+    {
+        let mut guard = core.vmk.lock().map_err(|e| e.to_string())?;
+        *guard = Some(vmk);
+    }
+    core.touch();
+    set_locked_internal(&app, core.inner(), false);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn unlock_with_biometric(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+) -> Result<DesktopSnapshot, String> {
+    let sealed = {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        store
+            .load_os_wrapped_vmk()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "尚未启用生物识别解锁，请先用主密码解锁".to_string())?
+    };
+
+    os_auth::verify_biometric("解锁 Fork 金库").map_err(|e| match e {
+        fork_core::ForkError::BiometricCancelled => "已取消生物识别".to_string(),
+        fork_core::ForkError::BiometricUnavailable => "当前设备不支持生物识别".to_string(),
+        other => other.to_string(),
+    })?;
+
+    let raw = os_auth::os_unprotect_bytes(&sealed).map_err(|e| e.to_string())?;
+    let vmk = VaultKey::from_bytes(&raw).map_err(|e| e.to_string())?;
+    {
+        let mut guard = core.vmk.lock().map_err(|e| e.to_string())?;
+        *guard = Some(vmk);
+    }
+    core.touch();
+    set_locked_internal(&app, core.inner(), false);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn lock_vault(app: AppHandle, core: State<'_, Arc<DaemonCore>>) -> Result<(), String> {
+    set_locked_internal(&app, core.inner(), true);
+    Ok(())
+}
+
+#[tauri::command]
+fn upsert_profile(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    profile: SecretProfile,
+    is_new: bool,
+) -> Result<DesktopSnapshot, String> {
+    let vmk = core
+        .current_vmk()
+        .ok_or_else(|| "金库已锁定，请先解锁".to_string())?;
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        store.upsert_profile(&vmk, &profile).map_err(|e| e.to_string())?;
+        let _ = store.append_activity(&ActivityEntry {
+            id: new_id("act"),
+            timestamp: now_iso(),
+            kind: ActivityType::Vault,
+            project_name: None,
+            profile_slugs: vec![profile.slug.clone()],
+            summary: if is_new {
+                format!("新增凭证包 · {}", profile.name)
+            } else {
+                format!("更新凭证包 · {}", profile.name)
+            },
+            redaction_count: None,
+        });
+    }
+    core.touch();
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn delete_profile(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    id: String,
+) -> Result<DesktopSnapshot, String> {
+    let _ = core
+        .current_vmk()
+        .ok_or_else(|| "金库已锁定，请先解锁".to_string())?;
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        if let Some(slug) = store.delete_profile(&id).map_err(|e| e.to_string())? {
+            let _ = store.append_activity(&ActivityEntry {
+                id: new_id("act"),
+                timestamp: now_iso(),
+                kind: ActivityType::Vault,
+                project_name: None,
+                profile_slugs: vec![slug],
+                summary: "删除凭证包".into(),
+                redaction_count: None,
+            });
+        }
+    }
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn import_sample_profiles(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+) -> Result<DesktopSnapshot, String> {
+    let vmk = core
+        .current_vmk()
+        .ok_or_else(|| "金库已锁定，请先解锁".to_string())?;
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        let added = store.seed_sample_profiles(&vmk).map_err(|e| e.to_string())?;
+        if added > 0 {
+            let _ = store.append_activity(&ActivityEntry {
+                id: new_id("act"),
+                timestamp: now_iso(),
+                kind: ActivityType::Vault,
+                project_name: None,
+                profile_slugs: Vec::new(),
+                summary: format!("载入 {added} 个示例凭证包"),
+                redaction_count: None,
+            });
+        }
+    }
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn toggle_project_status(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    project_id: String,
+) -> Result<DesktopSnapshot, String> {
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        if let Some(mut proj) = store
+            .list_projects()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|p| p.id == project_id)
+        {
+            proj.status = match proj.status {
+                ProjectStatus::Active => ProjectStatus::Paused,
+                ProjectStatus::Paused => ProjectStatus::Active,
+            };
+            store.upsert_project(&proj).map_err(|e| e.to_string())?;
+        }
+    }
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn revoke_project(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    project_id: String,
+) -> Result<DesktopSnapshot, String> {
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        if let Some(name) = store.delete_project(&project_id).map_err(|e| e.to_string())? {
+            let _ = store.append_activity(&ActivityEntry {
+                id: new_id("act"),
+                timestamp: now_iso(),
+                kind: ActivityType::Rejected,
+                project_name: Some(name),
+                profile_slugs: Vec::new(),
+                summary: "已吊销项目授权".into(),
+                redaction_count: None,
+            });
+        }
+    }
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn export_project_env(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    project_id: String,
+) -> Result<DesktopSnapshot, String> {
+    let vmk = core
+        .current_vmk()
+        .ok_or_else(|| "金库已锁定，请先解锁".to_string())?;
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        store
+            .export_project_env(&vmk, &project_id)
+            .map_err(|e| e.to_string())?;
+    }
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn clean_project_env(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    project_id: String,
+) -> Result<DesktopSnapshot, String> {
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        store
+            .clean_project_env(&project_id)
+            .map_err(|e| e.to_string())?;
+    }
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn save_settings(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    settings: VaultSettings,
+) -> Result<DesktopSnapshot, String> {
+    let vmk_opt = core.current_vmk();
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        if settings.biometric_enabled {
+            if let Some(vmk) = &vmk_opt {
+                if !store.has_os_wrapped_vmk().unwrap_or(false) && os_auth::biometric_available() {
+                    if let Ok(sealed) = os_auth::os_protect_bytes(vmk.as_bytes()) {
+                        let _ = store.save_os_wrapped_vmk(&sealed);
+                    }
+                }
+            }
+        } else {
+            let _ = store.clear_os_wrapped_vmk();
+        }
+        store.save_settings(&settings).map_err(|e| e.to_string())?;
+    }
+    let style_str = match settings.tray_icon_style {
+        fork_core::models::TrayIconStyle::Glyph => "glyph",
+        fork_core::models::TrayIconStyle::Cutout => "cutout",
+    };
+    if let Ok(mut guard) = core.tray_icon_style.lock() {
+        *guard = style_str.to_string();
+    }
+    let _ = apply_tray_icon_style(&app, style_str);
+    core.snapshot()
+}
+
+#[tauri::command]
+fn toggle_skill_install(client_id: String, install: bool) -> Result<Vec<SkillClient>, String> {
+    if install {
+        skills::install_skill(&client_id).map_err(|e| e.to_string())?;
+    } else {
+        skills::uninstall_skill(&client_id).map_err(|e| e.to_string())?;
+    }
+    Ok(skills::list_skill_clients())
+}
+
+#[tauri::command]
+fn get_pending_approval(
+    core: State<'_, Arc<DaemonCore>>,
+) -> Result<Option<ApprovalRequest>, String> {
+    let pending = core
+        .pending_approval
+        .lock()
+        .map_err(|e| format!("state lock error: {e}"))?;
+    Ok(pending.as_ref().map(|slot| slot.request.clone()))
+}
+
+#[tauri::command]
+fn resolve_approval(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    resolution: ApprovalResolution,
+) -> Result<(), String> {
+    finish_pending_approval(&app, core.inner(), resolution, true);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_approval_popup(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    request: ApprovalRequest,
+) -> Result<(), String> {
+    open_approval_window(&app, core.inner(), request, None)
+}
+
+#[tauri::command]
+fn trigger_test_approval(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+) -> Result<(), String> {
+    let (catalog, enrolled) = {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        (
+            store.list_catalog().map_err(|e| e.to_string())?,
+            store.has_os_wrapped_vmk().unwrap_or(false),
+        )
+    };
+    if catalog.is_empty() {
+        return Err("请先在凭证库添加至少 1 个凭证包".into());
+    }
+    let items: Vec<ApprovalProfileRequest> = catalog
+        .iter()
+        .take(3)
+        .map(|p| ApprovalProfileRequest {
+            slot: p.slug.replace('-', "_"),
+            requested_profile_id: p.id.clone(),
+            category: p.category,
+            reason: None,
+            mappings: p
+                .fields
+                .iter()
+                .map(|f| fork_core::models::ProfileEnvMapping {
+                    env_var: format!("{}_{}", p.slug.replace('-', "_"), f.key).to_uppercase(),
+                    field_key: f.key.clone(),
+                    is_file: matches!(f.kind, fork_core::models::SecretFieldKind::File),
+                })
+                .collect(),
+        })
+        .collect();
+
+    let req = ApprovalRequest {
+        id: new_id("req"),
+        scenario_key: "test".into(),
+        project_name: "demo-project".into(),
+        project_path: "DEMO".into(),
+        source_label: "Fork 测试弹窗".into(),
+        is_incremental: false,
+        items,
+        requested_at: now_iso(),
+        available_profiles: catalog,
+        biometric_enrolled: enrolled,
+    };
+    open_approval_window(&app, core.inner(), req, None)
+}
+
 #[tauri::command]
 fn set_tray_icon_style(
     app: AppHandle,
-    state: State<'_, AppState>,
+    core: State<'_, Arc<DaemonCore>>,
     style: String,
 ) -> Result<(), String> {
     {
-        let mut guard = state
+        let mut guard = core
             .tray_icon_style
             .lock()
             .map_err(|e| format!("state lock error: {e}"))?;
@@ -348,104 +1033,81 @@ fn set_tray_icon_style(
 
 #[tauri::command]
 fn show_main_window(app: AppHandle) -> Result<(), String> {
-    focus_main_window(&app);
+    ensure_main_window(&app);
     Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .manage(AppState {
-            vault_locked: Mutex::new(false),
-            pending_approval: Mutex::new(None),
-            toggle_lock_item: Mutex::new(None),
-            tray_icon_style: Mutex::new("glyph".to_string()),
-        })
-        .setup(|app| {
-            #[cfg(target_os = "macos")]
-            {
-                if let Some(approval_win) = app.get_webview_window("approval") {
-                    if let Ok(ptr) = approval_win.ns_window() {
-                        apply_macos_rounded_corners(ptr, 16.0);
-                    }
-                }
-            }
+    let data_dir = default_data_dir();
+    let endpoint = ipc_endpoint(&data_dir);
+    let store = VaultStore::open(&data_dir).expect("failed to open Fork SQLite vault");
+    let initial_tray_style = match store
+        .get_settings()
+        .map(|s| s.tray_icon_style)
+        .unwrap_or_default()
+    {
+        fork_core::models::TrayIconStyle::Glyph => "glyph".to_string(),
+        fork_core::models::TrayIconStyle::Cutout => "cutout".to_string(),
+    };
 
+    let core = Arc::new(DaemonCore {
+        store: Mutex::new(store),
+        vmk: Mutex::new(None),
+        last_active: Mutex::new(Instant::now()),
+        pending_approval: Mutex::new(None),
+        quitting: AtomicBool::new(false),
+        toggle_lock_item: Mutex::new(None),
+        tray_icon_style: Mutex::new(initial_tray_style.clone()),
+        ipc_endpoint: endpoint,
+        data_dir: data_dir.to_string_lossy().into_owned(),
+    });
+
+    tauri::Builder::default()
+        .manage(core.clone())
+        .setup(move |app| {
             #[cfg(target_os = "windows")]
-            {
-                if let Some(main_win) = app.get_webview_window("main") {
-                    if let Ok(hwnd) = main_win.hwnd() {
-                        apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, true);
-                    }
-                }
-                if let Some(approval_win) = app.get_webview_window("approval") {
-                    if let Ok(hwnd) = approval_win.hwnd() {
-                        apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, true);
-                    }
-                }
+            if let Some(main_win) = app.get_webview_window("main") {
+                decorate_main_window(&main_win);
             }
 
             let show_item = MenuItem::with_id(app, "show", "打开 Fork", true, None::<&str>)?;
-            let mock_item = MenuItem::with_id(
+            let toggle_lock_item = MenuItem::with_id(
                 app,
-                "mock_request",
-                "模拟 Agent 批量请求",
+                "toggle_lock",
+                lock_menu_label(true),
                 true,
                 None::<&str>,
             )?;
             let sep1 = PredefinedMenuItem::separator(app)?;
-            let toggle_lock_item = MenuItem::with_id(
-                app,
-                "toggle_lock",
-                lock_menu_label(false),
-                true,
-                None::<&str>,
-            )?;
-            let sep2 = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出 Fork", true, None::<&str>)?;
 
             {
-                let state = app.state::<AppState>();
-                if let Ok(mut guard) = state.toggle_lock_item.lock() {
-                    *guard = Some(toggle_lock_item.clone());
-                };
+                let mut guard = core.toggle_lock_item.lock().expect("lock tray menu");
+                *guard = Some(toggle_lock_item.clone());
             }
 
             let menu = Menu::with_items(
                 app,
-                &[
-                    &show_item,
-                    &mock_item,
-                    &sep1,
-                    &toggle_lock_item,
-                    &sep2,
-                    &quit_item,
-                ],
+                &[&show_item, &toggle_lock_item, &sep1, &quit_item],
             )?;
 
+            let core_for_menu = core.clone();
             let mut tray_builder = TrayIconBuilder::with_id("fork-tray")
                 .menu(&menu)
-                .tooltip("Fork — 本地凭证网关（常驻运行中）")
+                .tooltip("Fork — 本地凭证网关")
                 .show_menu_on_left_click(cfg!(target_os = "macos"))
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => focus_main_window(app),
-                    "mock_request" => {
-                        let _ = app.emit("tray:trigger-mock-request", "finance-batch");
-                    }
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "show" => ensure_main_window(app),
                     "toggle_lock" => {
-                        let state = app.state::<AppState>();
-                        let next_locked = {
-                            if let Ok(mut guard) = state.vault_locked.lock() {
-                                *guard = !*guard;
-                                *guard
-                            } else {
-                                return;
-                            }
-                        };
-                        update_tray_lock_label(&state, next_locked);
-                        let _ = app.emit("vault:lock-changed", next_locked);
+                        if core_for_menu.is_locked() {
+                            ensure_main_window(app);
+                        } else {
+                            set_locked_internal(app, &core_for_menu, true);
+                        }
                     }
                     "quit" => {
+                        core_for_menu.quitting.store(true, Ordering::SeqCst);
                         app.exit(0);
                     }
                     _ => {}
@@ -460,81 +1122,129 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        focus_main_window(tray.app_handle());
+                        ensure_main_window(tray.app_handle());
                     }
                 });
             }
 
             #[cfg(target_os = "macos")]
             {
-                let tray_icon = load_tray_icon("glyph")?;
+                let tray_icon = load_tray_icon(&initial_tray_style)?;
                 tray_builder = tray_builder.icon_templated(tray_icon);
             }
 
             #[cfg(not(target_os = "macos"))]
             {
-                let tray_icon = load_tray_icon("glyph")?;
+                let tray_icon = load_tray_icon(&initial_tray_style)?;
                 tray_builder = tray_builder.icon(tray_icon);
             }
 
             tray_builder.build(app)?;
+
+            ipc_server::start_ipc_server(app.handle().clone(), core.clone());
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { api, .. } => match window.label() {
-                "main" => {
-                    api.prevent_close();
-                    let _ = window.hide();
+            WindowEvent::CloseRequested { api, .. } => {
+                let core = window.state::<Arc<DaemonCore>>();
+                match window.label() {
+                    "main" => {
+                        let close_to_tray = core
+                            .store
+                            .lock()
+                            .ok()
+                            .and_then(|s| s.get_settings().ok())
+                            .map(|s| s.close_to_tray)
+                            .unwrap_or(true);
+                        if !close_to_tray {
+                            core.quitting.store(true, Ordering::SeqCst);
+                            window.app_handle().exit(0);
+                        }
+                        // Otherwise allow close to DESTROY WebView2 (zero-WebView idle RAM!)
+                        let _ = api;
+                    }
+                    "approval" => {
+                        let pending_req = core
+                            .pending_approval
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.as_ref().map(|s| s.request.clone()));
+                        if let Some(req) = pending_req {
+                            let res = ApprovalResolution {
+                                request_id: req.id,
+                                decision: ApprovalDecision::Reject,
+                                project_name: req.project_name,
+                                project_path: req.project_path,
+                                source_label: req.source_label,
+                                is_incremental: req.is_incremental,
+                                selected: Vec::new(),
+                                unlocked_during_approval: false,
+                                resolved_at: now_iso(),
+                            };
+                            finish_pending_approval(window.app_handle(), core.inner(), res, false);
+                        }
+                    }
+                    _ => {}
                 }
-                "approval" => {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-                _ => {}
-            },
+            }
             #[cfg(target_os = "windows")]
             WindowEvent::Resized(_) if window.label() == "main" => {
-                let rounded = !window.is_maximized().unwrap_or(false);
-                if let Ok(hwnd) = window.hwnd() {
-                    apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, rounded);
+                if let Some(w) = window.app_handle().get_webview_window("main") {
+                    decorate_main_window(&w);
                 }
             }
             #[cfg(target_os = "windows")]
             WindowEvent::ThemeChanged(_) if window.label() == "main" => {
-                let style = {
-                    let state = window.state::<AppState>();
-                    let result = state
-                        .tray_icon_style
-                        .lock()
-                        .map(|g| g.clone())
-                        .unwrap_or_else(|_| "glyph".to_string());
-                    result
-                };
+                let core = window.state::<Arc<DaemonCore>>();
+                let style = core
+                    .tray_icon_style
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| "glyph".to_string());
                 let _ = apply_tray_icon_style(window.app_handle(), &style);
             }
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            open_approval_popup,
+            get_vault_status,
+            get_snapshot,
+            initialize_vault,
+            unlock_with_passphrase,
+            unlock_with_biometric,
+            lock_vault,
+            upsert_profile,
+            delete_profile,
+            import_sample_profiles,
+            toggle_project_status,
+            revoke_project,
+            export_project_env,
+            clean_project_env,
+            save_settings,
+            toggle_skill_install,
             get_pending_approval,
             resolve_approval,
-            get_vault_locked,
-            set_vault_locked,
+            open_approval_popup,
+            trigger_test_approval,
             set_tray_icon_style,
             show_main_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Fork application")
-        .run(|app_handle, event| {
+        .run(|app_handle, event| match event {
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                let core = app_handle.state::<Arc<DaemonCore>>();
+                if !core.quitting.load(Ordering::SeqCst) {
+                    // Keep the pure-Rust tray + IPC daemon alive with ZERO WebViews.
+                    api.prevent_exit();
+                }
+            }
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen {
+            tauri::RunEvent::Reopen {
                 has_visible_windows: false,
                 ..
-            } = event
-            {
-                focus_main_window(app_handle);
+            } => {
+                ensure_main_window(app_handle);
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app_handle, event);
+            _ => {}
         });
 }
