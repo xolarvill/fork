@@ -14,13 +14,12 @@
 
 </div>
 
----
 
-Fork sits quietly in your system tray / menu bar like Clash Verge or Magpie. You store each credential once — Shopify Admin tokens, Google GA4 / GSC service account JSON files, Meta Ads tokens, AI keys — and reuse them across every project with **one batch approval popup** and **zero source code changes**.
+Fork sits quietly in your system and keeps all secrets in a vault for distribution. You store each credential once — Admin tokens, Google service account JSON files, Meta Ads tokens, AI keys — and reuse them across every project with **one batch approval popup** and **zero source code changes**.
 
 ## Download
 
-Get the latest desktop app and standalone `fork` CLI from [GitHub Releases](https://github.com/neational/fork/releases/latest):
+Get the latest desktop app or standalone `fork` CLI from [GitHub Releases](https://github.com/neational/fork/releases/latest):
 
 | Platform | Desktop App | Standalone CLI (+ `SKILL.md`) |
 | --- | --- | --- |
@@ -31,7 +30,7 @@ Get the latest desktop app and standalone `fork` CLI from [GitHub Releases](http
 
 > **macOS first launch:** Unsigned builds may trigger Gatekeeper. If macOS reports the app is damaged, run `xattr -cr /Applications/Fork.app` once.
 
-## Quick Start (Onboarding)
+## Quick Start
 
 1. **Create your local vault** — On first launch, set a master recovery passphrase (8+ characters) and optionally enable **Windows Hello** or **Touch ID** for everyday unlocking.
 2. **Add your first credential profile** — Pick a built-in template (**Shopify Admin**, **Google Service Account** with drag-and-drop `.json`, **Meta Ads**, **API Key**, or **Custom**), or load sample profiles to explore.
