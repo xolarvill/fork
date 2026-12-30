@@ -25,7 +25,7 @@ import type {
   VaultSettings,
 } from "@/types/fork";
 
-const STORAGE_KEY = "fork.mvp.state.v2";
+const STORAGE_KEY = "fork.mvp.state.v3";
 
 interface PersistedState {
   profiles: SecretProfile[];

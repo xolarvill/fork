@@ -11,6 +11,7 @@ pub struct AppState {
     pub vault_locked: Mutex<bool>,
     pub pending_approval: Mutex<Option<serde_json::Value>>,
     pub toggle_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    pub tray_icon_style: Mutex<String>,
 }
 
 fn lock_menu_label(locked: bool) -> &'static str {
@@ -65,8 +66,12 @@ fn apply_macos_rounded_corners(ns_window_ptr: *mut std::ffi::c_void, radius: f64
 #[cfg(target_os = "windows")]
 fn apply_windows_rounded_corners(hwnd: *mut std::ffi::c_void, rounded: bool) {
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWCP_DONOTROUND: u32 = 1;
     const DWMWCP_ROUND: u32 = 2;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    // zinc-200 (#E4E4E7) in Win32 COLORREF (0x00BBGGRR)
+    const LIGHT_BORDER_COLOR: u32 = 0x00E7_E4E4;
 
     #[link(name = "dwmapi")]
     extern "system" {
@@ -79,6 +84,11 @@ fn apply_windows_rounded_corners(hwnd: *mut std::ffi::c_void, rounded: bool) {
     }
 
     let pref = if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+    let border = if rounded {
+        LIGHT_BORDER_COLOR
+    } else {
+        DWMWA_COLOR_NONE
+    };
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -86,7 +96,52 @@ fn apply_windows_rounded_corners(hwnd: *mut std::ffi::c_void, rounded: bool) {
             (&pref as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
     }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_taskbar_is_light() -> bool {
+    const HKEY_CURRENT_USER: isize = -2147483647i32 as isize;
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut std::ffi::c_void,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+
+    let sub_key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value_name: Vec<u16> = "SystemUsesLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub_key.as_ptr(),
+            value_name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    status == 0 && data == 1
 }
 
 fn position_approval_bottom_right(window: &tauri::WebviewWindow) {
@@ -222,29 +277,47 @@ fn set_vault_locked(
 }
 
 fn load_tray_icon(style: &str) -> tauri::Result<tauri::image::Image<'static>> {
-    #[cfg(target_os = "macos")]
     let bytes: &[u8] = if style == "cutout" {
         include_bytes!("../icons/tray-template-cutout.png")
     } else {
         include_bytes!("../icons/tray-template.png")
     };
 
-    #[cfg(not(target_os = "macos"))]
-    let bytes: &[u8] = if style == "cutout" {
-        include_bytes!("../icons/tray-windows-cutout.png")
-    } else {
-        include_bytes!("../icons/tray-windows.png")
-    };
+    let decoded = tauri::image::Image::from_bytes(bytes)?;
 
-    tauri::image::Image::from_bytes(bytes)
+    #[cfg(target_os = "macos")]
+    {
+        Ok(decoded)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(target_os = "windows")]
+        let (r, g, b): (u8, u8, u8) = if windows_taskbar_is_light() {
+            (24, 24, 27)
+        } else {
+            (255, 255, 255)
+        };
+        #[cfg(not(target_os = "windows"))]
+        let (r, g, b): (u8, u8, u8) = (255, 255, 255);
+
+        let width = decoded.width();
+        let height = decoded.height();
+        let mut rgba = decoded.rgba().to_vec();
+        for px in rgba.chunks_exact_mut(4) {
+            px[0] = r;
+            px[1] = g;
+            px[2] = b;
+        }
+        Ok(tauri::image::Image::new_owned(rgba, width, height))
+    }
 }
 
-#[tauri::command]
-fn set_tray_icon_style(app: AppHandle, style: String) -> Result<(), String> {
+fn apply_tray_icon_style(app: &AppHandle, style: &str) -> Result<(), String> {
     let tray = app
         .tray_by_id("fork-tray")
         .ok_or_else(|| "tray icon not found".to_string())?;
-    let icon = load_tray_icon(&style).map_err(|e| format!("failed to load tray icon: {e}"))?;
+    let icon = load_tray_icon(style).map_err(|e| format!("failed to load tray icon: {e}"))?;
 
     #[cfg(target_os = "macos")]
     tray.set_icon_templated(Some(icon))
@@ -255,6 +328,22 @@ fn set_tray_icon_style(app: AppHandle, style: String) -> Result<(), String> {
         .map_err(|e| format!("failed to set tray icon: {e}"))?;
 
     Ok(())
+}
+
+#[tauri::command]
+fn set_tray_icon_style(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    style: String,
+) -> Result<(), String> {
+    {
+        let mut guard = state
+            .tray_icon_style
+            .lock()
+            .map_err(|e| format!("state lock error: {e}"))?;
+        *guard = style.clone();
+    }
+    apply_tray_icon_style(&app, &style)
 }
 
 #[tauri::command]
@@ -270,6 +359,7 @@ pub fn run() {
             vault_locked: Mutex::new(false),
             pending_approval: Mutex::new(None),
             toggle_lock_item: Mutex::new(None),
+            tray_icon_style: Mutex::new("glyph".to_string()),
         })
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -408,6 +498,19 @@ pub fn run() {
                 if let Ok(hwnd) = window.hwnd() {
                     apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void, rounded);
                 }
+            }
+            #[cfg(target_os = "windows")]
+            WindowEvent::ThemeChanged(_) if window.label() == "main" => {
+                let style = {
+                    let state = window.state::<AppState>();
+                    let result = state
+                        .tray_icon_style
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| "glyph".to_string());
+                    result
+                };
+                let _ = apply_tray_icon_style(window.app_handle(), &style);
             }
             _ => {}
         })

@@ -80,12 +80,13 @@ export function MainApp() {
   };
 
   const mac = isMacOS();
+  const inTauri = isTauriRuntime();
 
   return (
     <div
       className={cn(
         "flex h-screen w-screen overflow-hidden bg-[#FAFAFA] text-zinc-900",
-        !mac && !maximized && "rounded-[8px] border border-zinc-200/90",
+        !mac && !inTauri && !maximized && "rounded-[8px] border border-zinc-200/90",
       )}
     >
       {/* Minimalist Light Sidebar */}
