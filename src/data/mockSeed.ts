@@ -313,6 +313,7 @@ export const INITIAL_SETTINGS: VaultSettings = {
   launchAtLogin: true,
   closeToTray: true,
   trayIconStyle: "glyph",
+  developerMode: false,
 };
 
 export const MOCK_SCENARIOS: MockScenario[] = [

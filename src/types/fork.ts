@@ -151,6 +151,7 @@ export interface VaultSettings {
   launchAtLogin: boolean;
   closeToTray: boolean;
   trayIconStyle: TrayIconStyle;
+  developerMode: boolean;
 }
 
 export interface VaultStatus {
@@ -160,6 +161,7 @@ export interface VaultStatus {
   biometricEnrolled: boolean;
   dataDir: string;
   ipcEndpoint: string;
+  appVersion: string;
 }
 
 export interface DesktopSnapshot {

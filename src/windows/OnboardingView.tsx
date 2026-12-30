@@ -40,6 +40,8 @@ interface OnboardingViewProps {
   vaultInitialized: boolean;
   biometricAvailable: boolean;
   steps?: OnboardingStepDef[];
+  previewMode?: boolean;
+  onExitPreview?: () => void;
   onInitialize: (passphrase: string, enableBiometric: boolean) => Promise<void>;
   onCreateFirstProfile: (profile: SecretProfile) => Promise<void>;
   onImportSamples: () => Promise<void>;
@@ -50,20 +52,30 @@ export function OnboardingView({
   vaultInitialized,
   biometricAvailable,
   steps = DEFAULT_ONBOARDING_STEPS,
+  previewMode = false,
+  onExitPreview,
   onInitialize,
   onCreateFirstProfile,
   onImportSamples,
   onComplete,
 }: OnboardingViewProps) {
-  const activeSteps = steps.filter((s) => s.enabled);
-  const initialIndex = vaultInitialized
-    ? Math.max(
-        0,
-        activeSteps.findIndex((s) => s.id !== "vault_setup"),
+  const [previewCloudStep, setPreviewCloudStep] = useState(false);
+  const resolvedSteps = previewMode
+    ? steps.map((s) =>
+        s.id === "cloud_sync" ? { ...s, enabled: previewCloudStep } : s,
       )
-    : 0;
+    : steps;
+  const activeSteps = resolvedSteps.filter((s) => s.enabled);
+  const initialIndex = previewMode
+    ? 0
+    : vaultInitialized
+      ? Math.max(
+          0,
+          activeSteps.findIndex((s) => s.id !== "vault_setup"),
+        )
+      : 0;
   const [stepIndex, setStepIndex] = useState(initialIndex);
-  const currentStep = activeSteps[stepIndex] ?? activeSteps[0];
+  const currentStep = activeSteps[Math.min(stepIndex, activeSteps.length - 1)] ?? activeSteps[0];
 
   const goNext = () => {
     if (stepIndex + 1 < activeSteps.length) {
@@ -74,7 +86,33 @@ export function OnboardingView({
   };
 
   return (
-    <div className="flex flex-1 items-center justify-center overflow-y-auto bg-[#FAFAFA] px-6 py-8">
+    <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[#FAFAFA] px-6 py-8">
+      {previewMode && (
+        <div className="mb-3 flex w-full max-w-[520px] flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-800">
+          <span className="font-medium">预览模式 · 不会修改真实金库</span>
+          <div className="flex items-center gap-3">
+            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-amber-800">
+              <Switch
+                checked={previewCloudStep}
+                onCheckedChange={(v) => {
+                  setPreviewCloudStep(v);
+                  setStepIndex(0);
+                }}
+              />
+              显示预留云同步页
+            </label>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 border-amber-200 bg-white px-2 text-[11px] text-amber-900 hover:bg-amber-50"
+              onClick={onExitPreview ?? onComplete}
+            >
+              退出预览
+            </Button>
+          </div>
+        </div>
+      )}
+
       <Card
         className={cn(
           "w-full p-7 shadow-[0_6px_28px_rgba(0,0,0,0.04)]",
@@ -114,6 +152,7 @@ export function OnboardingView({
         {currentStep.id === "vault_setup" && (
           <VaultSetupStep
             biometricAvailable={biometricAvailable}
+            previewMode={previewMode}
             onInitialize={onInitialize}
             onDone={goNext}
           />
@@ -125,12 +164,17 @@ export function OnboardingView({
 
         {currentStep.id === "first_profile" && (
           <FirstProfileStep
+            previewMode={previewMode}
             onCreate={async (profile) => {
-              await onCreateFirstProfile(profile);
+              if (!previewMode) {
+                await onCreateFirstProfile(profile);
+              }
               goNext();
             }}
             onImportSamples={async () => {
-              await onImportSamples();
+              if (!previewMode) {
+                await onImportSamples();
+              }
               goNext();
             }}
             onSkip={goNext}
@@ -143,10 +187,12 @@ export function OnboardingView({
 
 function VaultSetupStep({
   biometricAvailable,
+  previewMode = false,
   onInitialize,
   onDone,
 }: {
   biometricAvailable: boolean;
+  previewMode?: boolean;
   onInitialize: (passphrase: string, enableBiometric: boolean) => Promise<void>;
   onDone: () => void;
 }) {
@@ -160,6 +206,10 @@ function VaultSetupStep({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (previewMode) {
+      onDone();
+      return;
+    }
     if (passphrase.length < 8) {
       setError("主密码至少 8 位");
       return;
@@ -277,10 +327,12 @@ function CloudSyncStep({
 }
 
 function FirstProfileStep({
+  previewMode = false,
   onCreate,
   onImportSamples,
   onSkip,
 }: {
+  previewMode?: boolean;
   onCreate: (profile: SecretProfile) => Promise<void>;
   onImportSamples: () => Promise<void>;
   onSkip: () => void;
@@ -491,8 +543,8 @@ function FirstProfileStep({
             载入示例
           </Button>
         </div>
-        <Button type="submit" size="sm" disabled={!canSave || saving}>
-          {saving ? "保存中..." : "保存并进入 Fork"}
+        <Button type="submit" size="sm" disabled={!previewMode && (!canSave || saving)}>
+          {saving ? "保存中..." : previewMode ? "完成预览" : "保存并进入 Fork"}
         </Button>
       </div>
     </form>

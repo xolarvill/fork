@@ -32,6 +32,16 @@ export const invokeUnlockWithPassphrase = (passphrase: string) =>
 export const invokeUnlockWithBiometric = () =>
   coreInvoke<DesktopSnapshot>("unlock_with_biometric");
 export const invokeLockVault = () => coreInvoke<void>("lock_vault");
+export const invokeChangePassphrase = (
+  currentPassphrase: string,
+  newPassphrase: string,
+) =>
+  coreInvoke<DesktopSnapshot>("change_passphrase", {
+    currentPassphrase,
+    newPassphrase,
+  });
+export const invokeExportDiagnosticsLog = () =>
+  coreInvoke<string>("export_diagnostics_log");
 export const invokeUpsertProfile = (profile: SecretProfile, isNew: boolean) =>
   coreInvoke<DesktopSnapshot>("upsert_profile", { profile, isNew });
 export const invokeDeleteProfile = (id: string) =>

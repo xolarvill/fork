@@ -3,13 +3,18 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Download,
   Fingerprint,
+  KeyRound,
+  RotateCcw,
   Sparkles,
   Terminal,
+  Wrench,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, Switch } from "@/components/ui/primitives";
+import { Modal } from "@/components/ui/modal";
+import { Card, Input, Switch } from "@/components/ui/primitives";
 import { SKILL_MD_PREVIEW } from "@/data/mockSeed";
 import { isMacOS } from "@/lib/tauriBridge";
 import { cn } from "@/lib/utils";
@@ -24,8 +29,16 @@ interface SettingsViewProps {
   settings: VaultSettings;
   skillClients: SkillClient[];
   dataDir: string;
+  ipcEndpoint: string;
+  appVersion: string;
   onChangeSettings: (next: VaultSettings) => void;
   onToggleSkillInstall: (clientId: string) => void;
+  onChangePassphrase: (
+    currentPassphrase: string,
+    newPassphrase: string,
+  ) => Promise<void>;
+  onReplayOnboarding: () => void;
+  onExportLogs: () => void;
   onTestApproval: () => void;
 }
 
@@ -73,12 +86,57 @@ export function SettingsView({
   settings,
   skillClients,
   dataDir,
+  ipcEndpoint,
+  appVersion,
   onChangeSettings,
   onToggleSkillInstall,
+  onChangePassphrase,
+  onReplayOnboarding,
+  onExportLogs,
   onTestApproval,
 }: SettingsViewProps) {
   const [showSkillMd, setShowSkillMd] = useState(false);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [oldPw, setOldPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwBusy, setPwBusy] = useState(false);
   const mac = isMacOS();
+
+  const closePwModal = () => {
+    setPwModalOpen(false);
+    setOldPw("");
+    setNewPw("");
+    setConfirmPw("");
+    setPwError(null);
+    setPwBusy(false);
+  };
+
+  const submitPassphrase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwError(null);
+    if (!oldPw) {
+      setPwError("请输入当前主密码");
+      return;
+    }
+    if (newPw.length < 8) {
+      setPwError("新主密码至少 8 位");
+      return;
+    }
+    if (newPw !== confirmPw) {
+      setPwError("两次输入不一致");
+      return;
+    }
+    setPwBusy(true);
+    try {
+      await onChangePassphrase(oldPw, newPw);
+      closePwModal();
+    } catch (err) {
+      setPwError(String(err));
+      setPwBusy(false);
+    }
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -127,6 +185,19 @@ export function SettingsView({
                   onChangeSettings({ ...settings, biometricEnabled: v })
                 }
               />
+            </div>
+            <div className="flex items-center justify-between gap-4 px-5 py-3">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-zinc-500" />
+                <span className="text-[13px] text-zinc-800">金库主密码</span>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPwModalOpen(true)}
+              >
+                修改密码
+              </Button>
             </div>
           </Card>
 
@@ -253,24 +324,135 @@ export function SettingsView({
             </div>
           </Card>
 
-          {/* Local data & popup test */}
+          {/* Version & Developer Mode Toggle */}
           <Card className="divide-y divide-zinc-100">
             <div className="flex items-center justify-between gap-4 px-5 py-3">
-              <span className="text-[13px] text-zinc-800">金库目录</span>
-              <code className="max-w-[60%] truncate rounded bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600">
-                {dataDir || "-"}
+              <span className="text-[13px] text-zinc-800">版本</span>
+              <code className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-700">
+                v{appVersion}
               </code>
             </div>
             <div className="flex items-center justify-between gap-4 px-5 py-3">
-              <span className="text-[13px] text-zinc-800">审批弹窗</span>
-              <Button variant="outline" size="sm" onClick={onTestApproval}>
-                <Sparkles className="h-3.5 w-3.5" />
-                测试弹窗
-              </Button>
+              <div className="flex items-center gap-2">
+                <Wrench className="h-4 w-4 text-zinc-500" />
+                <span className="text-[13px] text-zinc-800">开发者模式</span>
+              </div>
+              <Switch
+                checked={settings.developerMode}
+                onCheckedChange={(v) =>
+                  onChangeSettings({ ...settings, developerMode: v })
+                }
+              />
             </div>
           </Card>
+
+          {/* Developer Tools (only when enabled) */}
+          {settings.developerMode && (
+            <Card className="divide-y divide-zinc-100 border-amber-200/80">
+              <div className="flex items-center gap-2 px-5 py-3">
+                <h2 className="text-[13px] font-semibold text-zinc-900">
+                  开发者工具
+                </h2>
+                <Badge variant="amber">DEV</Badge>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-5 py-3">
+                <span className="text-[13px] text-zinc-800">引导流程</span>
+                <Button variant="outline" size="sm" onClick={onReplayOnboarding}>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  重新打开 Onboarding
+                </Button>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-5 py-3">
+                <span className="text-[13px] text-zinc-800">审批弹窗</span>
+                <Button variant="outline" size="sm" onClick={onTestApproval}>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  测试弹窗
+                </Button>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-5 py-3">
+                <span className="text-[13px] text-zinc-800">诊断日志</span>
+                <Button variant="outline" size="sm" onClick={onExportLogs}>
+                  <Download className="h-3.5 w-3.5" />
+                  导出日志
+                </Button>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-5 py-3">
+                <span className="text-[13px] text-zinc-800">金库目录</span>
+                <code className="max-w-[60%] truncate rounded bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600">
+                  {dataDir || "-"}
+                </code>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-5 py-3">
+                <span className="text-[13px] text-zinc-800">IPC 端点</span>
+                <code className="max-w-[60%] truncate rounded bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600">
+                  {ipcEndpoint || "-"}
+                </code>
+              </div>
+            </Card>
+          )}
         </div>
       </div>
+
+      {/* Change Master Passphrase Modal */}
+      <Modal
+        open={pwModalOpen}
+        onClose={closePwModal}
+        title="修改金库主密码"
+        maxWidth="max-w-sm"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={closePwModal}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              disabled={pwBusy}
+              onClick={(e) => void submitPassphrase(e)}
+            >
+              {pwBusy ? "保存中..." : "确认修改"}
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={(e) => void submitPassphrase(e)} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-600">
+              当前主密码
+            </label>
+            <Input
+              type="password"
+              autoFocus
+              value={oldPw}
+              onChange={(e) => setOldPw(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-600">
+              新主密码（至少 8 位）
+            </label>
+            <Input
+              type="password"
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-600">
+              确认新主密码
+            </label>
+            <Input
+              type="password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+            />
+          </div>
+          {pwError && (
+            <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
+              {pwError}
+            </p>
+          )}
+        </form>
+      </Modal>
     </div>
   );
 }

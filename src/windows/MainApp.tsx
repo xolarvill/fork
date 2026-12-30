@@ -41,6 +41,7 @@ export function MainApp() {
   const [tab, setTab] = useState<NavTab>("vault");
   const [maximized, setMaximized] = useState(false);
   const [inOnboarding, setInOnboarding] = useState(false);
+  const [onboardingPreview, setOnboardingPreview] = useState(false);
   const store = useForkStore();
   const mac = isMacOS();
   const inTauri = isTauriRuntime();
@@ -144,7 +145,7 @@ export function MainApp() {
     );
   }
 
-  if (inOnboarding || !store.status.initialized) {
+  if (onboardingPreview || inOnboarding || !store.status.initialized) {
     return (
       <div
         className={cn(
@@ -156,12 +157,17 @@ export function MainApp() {
         <OnboardingView
           vaultInitialized={store.status.initialized}
           biometricAvailable={store.status.biometricAvailable}
+          previewMode={onboardingPreview}
+          onExitPreview={() => setOnboardingPreview(false)}
           onInitialize={store.initializeVault}
           onCreateFirstProfile={async (profile) => {
             await store.upsertProfile(profile, true);
           }}
           onImportSamples={store.importSamples}
-          onComplete={() => setInOnboarding(false)}
+          onComplete={() => {
+            setInOnboarding(false);
+            setOnboardingPreview(false);
+          }}
         />
       </div>
     );
@@ -330,8 +336,13 @@ export function MainApp() {
               settings={store.settings}
               skillClients={store.skillClients}
               dataDir={store.status.dataDir}
+              ipcEndpoint={store.status.ipcEndpoint}
+              appVersion={store.status.appVersion}
               onChangeSettings={store.saveSettings}
               onToggleSkillInstall={store.toggleSkillInstall}
+              onChangePassphrase={store.changePassphrase}
+              onReplayOnboarding={() => setOnboardingPreview(true)}
+              onExportLogs={() => void store.exportDiagnosticsLog()}
               onTestApproval={store.triggerTestApproval}
             />
           )}

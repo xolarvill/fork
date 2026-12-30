@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { INITIAL_SETTINGS } from "@/data/mockSeed";
 import {
+  invokeChangePassphrase,
   invokeCleanProjectEnv,
   invokeDeleteProfile,
+  invokeExportDiagnosticsLog,
   invokeExportProjectEnv,
   invokeGetSnapshot,
   invokeImportSampleProfiles,
@@ -46,6 +48,7 @@ export function useForkStore() {
     biometricEnrolled: false,
     dataDir: "",
     ipcEndpoint: "",
+    appVersion: "0.1.0",
   });
   const [profiles, setProfiles] = useState<SecretProfile[]>([]);
   const [projects, setProjects] = useState<ProjectBinding[]>([]);
@@ -166,6 +169,24 @@ export function useForkStore() {
     await refresh();
     showToast("已锁定", undefined, "amber");
   }, [refresh, showToast]);
+
+  const changePassphrase = useCallback(
+    async (currentPassphrase: string, newPassphrase: string) => {
+      const snap = await invokeChangePassphrase(currentPassphrase, newPassphrase);
+      applySnapshot(snap);
+      showToast("主密码已修改", undefined, "emerald");
+    },
+    [applySnapshot, showToast],
+  );
+
+  const exportDiagnosticsLog = useCallback(async () => {
+    try {
+      const path = await invokeExportDiagnosticsLog();
+      showToast("日志已导出", path, "emerald");
+    } catch (err) {
+      showToast("导出失败", String(err), "rose");
+    }
+  }, [showToast]);
 
   const upsertProfile = useCallback(
     async (profile: SecretProfile, isNew: boolean) => {
@@ -304,6 +325,8 @@ export function useForkStore() {
     unlockWithPassphrase,
     unlockWithBiometric,
     lockVault,
+    changePassphrase,
+    exportDiagnosticsLog,
     upsertProfile,
     deleteProfile,
     importSamples,
