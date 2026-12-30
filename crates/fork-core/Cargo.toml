@@ -1,0 +1,24 @@
+[package]
+name = "fork-core"
+version = "0.1.0"
+edition = "2021"
+description = "Core encrypted vault, manifest parser, redactor, OS auth, and IPC protocol for Fork."
+
+[dependencies]
+aho-corasick = "1"
+argon2 = "0.5"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+directories = "5"
+rand = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
+zeroize = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Security_Credentials_UI", "Foundation"] }

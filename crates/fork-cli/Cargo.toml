@@ -1,0 +1,15 @@
+[package]
+name = "fork-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Fast local CLI for the Fork secret gateway."
+
+[[bin]]
+name = "fork"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+fork-core = { path = "../fork-core" }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
