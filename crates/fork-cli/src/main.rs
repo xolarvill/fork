@@ -1,4 +1,6 @@
-use std::fs::{self, OpenOptions};
+use std::fs;
+#[cfg(target_os = "windows")]
+use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};

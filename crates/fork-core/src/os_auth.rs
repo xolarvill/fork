@@ -145,69 +145,305 @@ mod imp {
         }
         Ok(out)
     }
+
+    pub fn os_delete_protected_bytes() -> Result<(), ForkError> {
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod imp {
     use super::*;
-    use std::process::Command;
+    use std::ffi::c_void;
+    use std::ptr;
+    use std::sync::{mpsc, Mutex};
 
-    const KEYCHAIN_SERVICE: &str = "dev.fork.app.vmk";
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2_foundation::{NSError, NSString};
+
+    const KEYCHAIN_SERVICE: &str = "dev.fork.desktop.vmk";
     const KEYCHAIN_ACCOUNT: &str = "default";
 
-    pub fn biometric_available() -> bool {
-        // Disabled until signed LocalAuthentication Touch ID binding is verified in Stage 1.5.
-        false
+    const LA_POLICY_BIOMETRICS: isize = 1; // LAPolicyDeviceOwnerAuthenticationWithBiometrics
+    const LA_POLICY_DEVICE_OWNER_AUTH: isize = 2; // LAPolicyDeviceOwnerAuthentication
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const ERR_SEC_SUCCESS: i32 = 0;
+    const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+
+    #[link(name = "LocalAuthentication", kind = "framework")]
+    extern "C" {
+        static LAErrorDomain: *const c_void;
     }
 
-    pub fn verify_biometric(_reason: &str) -> Result<(), ForkError> {
-        // Placeholder until tested with signed LocalAuthentication on macOS.
-        Err(ForkError::BiometricUnavailable)
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFBooleanTrue: *const c_void;
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+
+        fn CFRelease(cf: *const c_void);
+        fn CFStringCreateWithBytes(
+            alloc: *const c_void,
+            bytes: *const u8,
+            num_bytes: isize,
+            encoding: u32,
+            is_external_representation: u8,
+        ) -> *const c_void;
+        fn CFDataCreate(alloc: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
+        fn CFDataGetBytePtr(the_data: *const c_void) -> *const u8;
+        fn CFDataGetLength(the_data: *const c_void) -> isize;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+    }
+
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        static kSecClass: *const c_void;
+        static kSecClassGenericPassword: *const c_void;
+        static kSecAttrService: *const c_void;
+        static kSecAttrAccount: *const c_void;
+        static kSecAttrAccessible: *const c_void;
+        static kSecAttrAccessibleWhenUnlockedThisDeviceOnly: *const c_void;
+        static kSecValueData: *const c_void;
+        static kSecReturnData: *const c_void;
+        static kSecMatchLimit: *const c_void;
+        static kSecMatchLimitOne: *const c_void;
+
+        fn SecItemAdd(attributes: *const c_void, result: *mut *const c_void) -> i32;
+        fn SecItemCopyMatching(query: *const c_void, result: *mut *const c_void) -> i32;
+        fn SecItemDelete(query: *const c_void) -> i32;
+    }
+
+    struct CfGuard(*const c_void);
+
+    impl CfGuard {
+        fn as_ptr(&self) -> *const c_void {
+            self.0
+        }
+    }
+
+    impl Drop for CfGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    fn cf_string(s: &str) -> Result<CfGuard, ForkError> {
+        let ptr = unsafe {
+            CFStringCreateWithBytes(
+                ptr::null(),
+                s.as_ptr(),
+                s.len() as isize,
+                K_CF_STRING_ENCODING_UTF8,
+                0,
+            )
+        };
+        if ptr.is_null() {
+            return Err(ForkError::Crypto("CFStringCreateWithBytes failed".into()));
+        }
+        Ok(CfGuard(ptr))
+    }
+
+    fn cf_data(bytes: &[u8]) -> Result<CfGuard, ForkError> {
+        let ptr = unsafe { CFDataCreate(ptr::null(), bytes.as_ptr(), bytes.len() as isize) };
+        if ptr.is_null() {
+            return Err(ForkError::Crypto("CFDataCreate failed".into()));
+        }
+        Ok(CfGuard(ptr))
+    }
+
+    fn cf_dict(keys: &[*const c_void], values: &[*const c_void]) -> Result<CfGuard, ForkError> {
+        debug_assert_eq!(keys.len(), values.len());
+        let ptr = unsafe {
+            CFDictionaryCreate(
+                ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                keys.len() as isize,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks,
+            )
+        };
+        if ptr.is_null() {
+            return Err(ForkError::Crypto("CFDictionaryCreate failed".into()));
+        }
+        Ok(CfGuard(ptr))
+    }
+
+    fn create_la_context() -> Option<Retained<AnyObject>> {
+        // Reference LAErrorDomain so --release dead-stripping keeps LocalAuthentication linked.
+        let _ = unsafe { LAErrorDomain };
+        let cls = AnyClass::get(c"LAContext")?;
+        unsafe { msg_send![cls, new] }
+    }
+
+    pub fn biometric_available() -> bool {
+        let Some(ctx) = create_la_context() else {
+            return false;
+        };
+        let mut err: *mut NSError = ptr::null_mut();
+        let ok: Bool = unsafe {
+            msg_send![&*ctx, canEvaluatePolicy: LA_POLICY_BIOMETRICS, error: &mut err]
+        };
+        ok.as_bool()
+    }
+
+    pub fn verify_biometric(reason: &str) -> Result<(), ForkError> {
+        let ctx = create_la_context().ok_or(ForkError::BiometricUnavailable)?;
+        let mut err: *mut NSError = ptr::null_mut();
+        let can_eval: Bool = unsafe {
+            msg_send![&*ctx, canEvaluatePolicy: LA_POLICY_DEVICE_OWNER_AUTH, error: &mut err]
+        };
+        if !can_eval.as_bool() {
+            return Err(ForkError::BiometricUnavailable);
+        }
+
+        let ns_reason = NSString::from_str(reason);
+        let (tx, rx) = mpsc::channel::<Result<(), ForkError>>();
+        let tx_cell = Mutex::new(Some(tx));
+
+        let reply = RcBlock::new(move |success: Bool, eval_err: *mut NSError| {
+            let outcome = if success.as_bool() {
+                Ok(())
+            } else {
+                let code = unsafe { eval_err.as_ref().map(|e| e.code()) }.unwrap_or(-1);
+                match code {
+                    // LAErrorUserCancel (-2), LAErrorSystemCancel (-4), LAErrorAppCancel (-9)
+                    -2 | -4 | -9 => Err(ForkError::BiometricCancelled),
+                    // LAErrorBiometryNotAvailable (-6), LAErrorBiometryNotEnrolled (-7)
+                    -6 | -7 => Err(ForkError::BiometricUnavailable),
+                    other => Err(ForkError::Crypto(format!(
+                        "Touch ID verification failed (code {other})"
+                    ))),
+                }
+            };
+            if let Ok(mut guard) = tx_cell.lock() {
+                if let Some(sender) = guard.take() {
+                    let _ = sender.send(outcome);
+                }
+            }
+        });
+
+        unsafe {
+            let _: () = msg_send![
+                &*ctx,
+                evaluatePolicy: LA_POLICY_DEVICE_OWNER_AUTH,
+                localizedReason: &*ns_reason,
+                reply: &*reply,
+            ];
+        }
+
+        rx.recv()
+            .map_err(|_| ForkError::Crypto("Touch ID reply channel closed".into()))?
     }
 
     pub fn os_protect_bytes(data: &[u8]) -> Result<Vec<u8>, ForkError> {
-        use base64::{engine::general_purpose::STANDARD as B64, Engine};
-        let encoded = B64.encode(data);
-        let status = Command::new("security")
-            .args([
-                "add-generic-password",
-                "-U",
-                "-s",
-                KEYCHAIN_SERVICE,
-                "-a",
-                KEYCHAIN_ACCOUNT,
-                "-w",
-                &encoded,
-            ])
-            .status()
-            .map_err(|e| ForkError::Crypto(format!("keychain write: {e}")))?;
-        if !status.success() {
-            return Err(ForkError::Crypto("keychain write failed".to_string()));
+        let _ = os_delete_protected_bytes();
+
+        let service = cf_string(KEYCHAIN_SERVICE)?;
+        let account = cf_string(KEYCHAIN_ACCOUNT)?;
+        let value = cf_data(data)?;
+
+        let keys = unsafe {
+            [
+                kSecClass,
+                kSecAttrService,
+                kSecAttrAccount,
+                kSecAttrAccessible,
+                kSecValueData,
+            ]
+        };
+        let values = unsafe {
+            [
+                kSecClassGenericPassword,
+                service.as_ptr(),
+                account.as_ptr(),
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                value.as_ptr(),
+            ]
+        };
+        let attrs = cf_dict(&keys, &values)?;
+        let status = unsafe { SecItemAdd(attrs.as_ptr(), ptr::null_mut()) };
+        if status != ERR_SEC_SUCCESS {
+            return Err(ForkError::Crypto(format!(
+                "Keychain SecItemAdd failed (status {status})"
+            )));
         }
-        Ok(b"macos-keychain-ref".to_vec())
+        Ok(b"macos-keychain-v2".to_vec())
     }
 
     pub fn os_unprotect_bytes(_blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ForkError> {
-        use base64::{engine::general_purpose::STANDARD as B64, Engine};
-        let out = Command::new("security")
-            .args([
-                "find-generic-password",
-                "-s",
-                KEYCHAIN_SERVICE,
-                "-a",
-                KEYCHAIN_ACCOUNT,
-                "-w",
-            ])
-            .output()
-            .map_err(|e| ForkError::Crypto(format!("keychain read: {e}")))?;
-        if !out.status.success() {
-            return Err(ForkError::Crypto("keychain read failed".to_string()));
+        let service = cf_string(KEYCHAIN_SERVICE)?;
+        let account = cf_string(KEYCHAIN_ACCOUNT)?;
+
+        let keys = unsafe {
+            [
+                kSecClass,
+                kSecAttrService,
+                kSecAttrAccount,
+                kSecReturnData,
+                kSecMatchLimit,
+            ]
+        };
+        let values = unsafe {
+            [
+                kSecClassGenericPassword,
+                service.as_ptr(),
+                account.as_ptr(),
+                kCFBooleanTrue,
+                kSecMatchLimitOne,
+            ]
+        };
+        let query = cf_dict(&keys, &values)?;
+        let mut result_ptr: *const c_void = ptr::null();
+        let status = unsafe { SecItemCopyMatching(query.as_ptr(), &mut result_ptr) };
+        if status != ERR_SEC_SUCCESS || result_ptr.is_null() {
+            return Err(ForkError::Crypto(format!(
+                "Keychain SecItemCopyMatching failed (status {status})"
+            )));
         }
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let bytes = B64
-            .decode(s)
-            .map_err(|e| ForkError::Crypto(format!("keychain decode: {e}")))?;
-        Ok(Zeroizing::new(bytes))
+
+        let result_guard = CfGuard(result_ptr);
+        let len = unsafe { CFDataGetLength(result_guard.as_ptr()) };
+        let byte_ptr = unsafe { CFDataGetBytePtr(result_guard.as_ptr()) };
+        if len < 0 || (len > 0 && byte_ptr.is_null()) {
+            return Err(ForkError::Crypto("Keychain returned invalid data".into()));
+        }
+        let slice = if len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(byte_ptr, len as usize) }
+        };
+        Ok(Zeroizing::new(slice.to_vec()))
+    }
+
+    pub fn os_delete_protected_bytes() -> Result<(), ForkError> {
+        let service = cf_string(KEYCHAIN_SERVICE)?;
+        let account = cf_string(KEYCHAIN_ACCOUNT)?;
+
+        let keys = unsafe { [kSecClass, kSecAttrService, kSecAttrAccount] };
+        let values = unsafe { [kSecClassGenericPassword, service.as_ptr(), account.as_ptr()] };
+        let query = cf_dict(&keys, &values)?;
+        let status = unsafe { SecItemDelete(query.as_ptr()) };
+        if status == ERR_SEC_SUCCESS || status == ERR_SEC_ITEM_NOT_FOUND {
+            Ok(())
+        } else {
+            Err(ForkError::Crypto(format!(
+                "Keychain SecItemDelete failed (status {status})"
+            )))
+        }
     }
 }
 
@@ -230,6 +466,10 @@ mod imp {
     pub fn os_unprotect_bytes(_blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ForkError> {
         Err(ForkError::BiometricUnavailable)
     }
+
+    pub fn os_delete_protected_bytes() -> Result<(), ForkError> {
+        Ok(())
+    }
 }
 
 pub fn biometric_available() -> bool {
@@ -246,4 +486,18 @@ pub fn os_protect_bytes(data: &[u8]) -> Result<Vec<u8>, ForkError> {
 
 pub fn os_unprotect_bytes(blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ForkError> {
     imp::os_unprotect_bytes(blob)
+}
+
+pub fn os_delete_protected_bytes() -> Result<(), ForkError> {
+    imp::os_delete_protected_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn biometric_check_does_not_panic() {
+        let _ = biometric_available();
+    }
 }
