@@ -1,11 +1,14 @@
 <div align="center">
 
+<img src="src-tauri/icons/128x128.png" width="84" height="84" alt="Fork icon" />
+
 # Fork
 
 **A 24/7 local secret gateway for you and your AI agents.**
 
-[![status](https://img.shields.io/badge/status-Stage%201%20working%20local%20vault-brightgreen)](#status)
-[![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#)
+[![release](https://img.shields.io/github/v/release/neational/fork?color=18181b&label=release)](https://github.com/neational/fork/releases/latest)
+[![status](https://img.shields.io/badge/status-Stage%201.5-brightgreen)](#status)
+[![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#download)
 [![local](https://img.shields.io/badge/data-local--first-brightgreen)](#)
 [![ui](https://img.shields.io/badge/UI-light%20minimal-fafafa?labelColor=18181b)](#)
 
@@ -13,20 +16,33 @@
 
 ---
 
-Fork sits quietly in your system tray like Clash Verge or Magpie. You store each credential once — Shopify Admin tokens, Google GA4 / GSC service account JSON files, AI keys, ad tokens — and reuse them across every project with **one batch approval popup** and **zero source code changes**.
+Fork sits quietly in your system tray / menu bar like Clash Verge or Magpie. You store each credential once — Shopify Admin tokens, Google GA4 / GSC service account JSON files, Meta Ads tokens, AI keys — and reuse them across every project with **one batch approval popup** and **zero source code changes**.
 
-## Why
+## Download
 
-- Copying the same Shopify, GA4, and GSC credentials across SEO, creative, finance, and ads projects is tedious.
-- Pasting secrets into AI chat windows or scattering `.env` files across repositories leaks them into agent context and Git history.
-- Cloud secret managers add accounts, network friction, and extra trust assumptions when you just want a fast local workflow.
+Get the latest desktop app and standalone `fork` CLI from [GitHub Releases](https://github.com/neational/fork/releases/latest):
+
+| Platform | Desktop App | Standalone CLI (+ `SKILL.md`) |
+| --- | --- | --- |
+| **macOS (Apple Silicon)** | `Fork_*_aarch64.dmg` | `fork-cli-*-macos-arm64.tar.gz` |
+| **macOS (Intel)** | `Fork_*_x64.dmg` | `fork-cli-*-macos-x64.tar.gz` |
+| **Windows (x64)** | `Fork_*_x64-setup.exe` / `Fork_*_x64_en-US.msi` | `fork-cli-*-windows-x64.zip` |
+| **Linux (x64)** | `Fork_*_amd64.deb` | `fork-cli-*-linux-x64.tar.gz` |
+
+> **macOS first launch:** Unsigned builds may trigger Gatekeeper. If macOS reports the app is damaged, run `xattr -cr /Applications/Fork.app` once.
+
+## Quick Start (Onboarding)
+
+1. **Create your local vault** — On first launch, set a master recovery passphrase (8+ characters) and optionally enable **Windows Hello** or **Touch ID** for everyday unlocking.
+2. **Add your first credential profile** — Pick a built-in template (**Shopify Admin**, **Google Service Account** with drag-and-drop `.json`, **Meta Ads**, **API Key**, or **Custom**), or load sample profiles to explore.
+3. **Connect your AI agent** — Open **Settings → Agent Skill** and install Fork's `SKILL.md` into Claude Code, Codex, Cursor, or Antigravity in one click. Place the `fork` binary from the release archive on your `PATH`.
 
 ## How It Works
 
-1. **Add each credential once** as a Service Profile in Fork (supports multi-field credentials and dragging in Google `.json` key files).
-2. **Ask your agent to build or run a project** — via Fork's `SKILL.md`, the agent inspects available profile *names and fields* (never values) and writes a secret-free `fork.toml`.
-3. **Approve once in a batch popup** — Fork pops up a single compact window listing all requested profiles. Swap stores inline if needed (e.g. `shopify-main` ↔ `shopify-test`) and click **Approve & Bind**.
-4. **Run with zero code changes** — your project reads normal environment variables and file paths. Subsequent runs are completely silent, and any secret that accidentally prints to terminal output is automatically redacted (`***`).
+1. **Store each credential once** as a Service Profile in Fork.
+2. **Ask your agent to build or run a project** — via `SKILL.md`, the agent inspects available profile *names and fields* (never values) and writes a secret-free `fork.toml`.
+3. **Approve once in a batch popup** — Fork opens a single compact window listing all requested profiles. Swap stores inline if needed (e.g., `shopify-main` ↔ `shopify-test`) and click **Approve & Bind**.
+4. **Run with zero code changes** — your code reads normal environment variables and file paths. Bound projects run silently, and accidental secret prints in terminal output are automatically redacted (`***`).
 
 ```toml
 # fork.toml — zero secrets, safe to commit to Git
@@ -48,26 +64,22 @@ GOOGLE_APPLICATION_CREDENTIALS = "ga4.service_account_json"
 
 ## Key Highlights
 
+- **Ultra-light 24/7 residency** — closing the main window destroys the UI WebView so only the tiny background tray daemon stays running.
 - **Single source of truth** — update a rotated token in one place; every bound project picks it up on the next run.
-- **Zero popup fatigue** — vault unlock and project binding are decoupled; batch requests merge into a single popup, and bound projects run silently.
-- **Pure light, native feel** — bright, minimalist desktop UI built for staying unobtrusive in your tray all day.
+- **Zero popup fatigue** — vault unlock and project binding are decoupled; multi-profile requests merge into one popup, and bound projects run silently.
+- **Pure light, native feel** — bright, minimalist UI tailored to both Windows and macOS, with switchable tray / menu bar icon styles.
 - **Escape hatch included** — need a plain `.env` for a legacy tool? Export it manually, track the warning badge, and clean it up in one click.
-- **Built for future E2EE sync** — secret profiles are cleanly separated from machine-local state so encrypted cross-machine sync slots in later.
 
 ## Status
 
-Currently in **Stage 1: Real Local Vault & Ultra-Thin Tray Daemon** (Cargo workspace: `fork-core` + `fork-cli` + Tauri v2 `fork-desktop`).
+Currently at **Stage 1.5** — native cross-platform local vault, standalone CLI, biometric unlock, developer mode, and automated GitHub Releases are up and running.
 
-- Real encrypted SQLite vault (`Argon2id` + `XChaCha20-Poly1305` + `zeroize`) with Option A onboarding (master recovery passphrase + Windows Hello / Touch ID).
-- **Zero-WebView idle residency** — closing the main window destroys the WebView so only the pure-Rust tray + IPC daemon stays resident.
-- Standalone `fork` CLI (`status`, `catalog`, `request`, `run`, `lock`, `env export/clean`) with ephemeral temp file mounting and linear streaming `***` output redaction.
-
-See the full product & technical specification in [docs/spec.md](docs/spec.md).
+See full product and technical details in [docs/spec.md](docs/spec.md).
 
 ## Roadmap
 
 - [x] Product & technical specification (`docs/spec.md`)
 - [x] **Stage 0** — Pure-light desktop UX MVP (Windows & macOS native chrome, tray icon switcher, batch approval popup)
-- [x] **Stage 1** — Real `fork-core` encryption, zero-WebView tray daemon, onboarding, Named Pipe / Unix Socket IPC, `fork` CLI, stdout redaction, `SKILL.md`
-- [ ] **Stage 1.5** — Signed macOS Touch ID (`LAContext`) verification & installer packaging
-- [ ] **Stage 2** — End-to-end encrypted cloud sync & optional HTTP proxy mode
+- [x] **Stage 1** — Encrypted local vault, zero-WebView tray daemon, multi-step onboarding, local IPC, `fork` CLI, streaming output redaction, `SKILL.md`
+- [x] **Stage 1.5** — Native Windows Hello / DPAPI, macOS Touch ID / Keychain, screen-lock auto-lock, login item, passphrase rotation, developer mode, and automated cross-platform releases
+- [ ] **Stage 2** — End-to-end encrypted cloud sync & optional local HTTP proxy mode
