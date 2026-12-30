@@ -1,6 +1,12 @@
 export type SecretFieldKind = "text" | "secret" | "file";
 
-export type ProfileCategory = "shopify" | "google" | "ai" | "ads" | "custom";
+export type ProfileCategory =
+  | "shopify"
+  | "google"
+  | "meta"
+  | "ai"
+  | "ads"
+  | "custom";
 
 export interface SecretField {
   key: string;

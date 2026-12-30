@@ -20,6 +20,11 @@ export const CATEGORY_META: Record<
     badgeClass: "bg-sky-50 text-sky-700 border-sky-200/80",
     dotClass: "bg-sky-500",
   },
+  meta: {
+    label: "Meta",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200/80",
+    dotClass: "bg-blue-500",
+  },
   ai: {
     label: "AI",
     badgeClass: "bg-violet-50 text-violet-700 border-violet-200/80",

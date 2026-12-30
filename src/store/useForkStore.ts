@@ -52,17 +52,51 @@ export function useForkStore() {
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [settings, setSettingsState] = useState<VaultSettings>(INITIAL_SETTINGS);
   const [skillClients, setSkillClients] = useState<SkillClient[]>([]);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
 
   const showToast = useCallback(
     (title: string, description?: string, tone: ToastMessage["tone"] = "neutral") => {
-      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-      setToast({ id: crypto.randomUUID(), title, description, tone });
-      toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
+      const id = crypto.randomUUID();
+      setToasts((prev) => {
+        const next = [...prev, { id, title, description, tone }];
+        if (next.length > 4) {
+          const evicted = next.shift();
+          if (evicted) {
+            const oldTimer = toastTimersRef.current.get(evicted.id);
+            if (oldTimer) {
+              window.clearTimeout(oldTimer);
+              toastTimersRef.current.delete(evicted.id);
+            }
+          }
+        }
+        return next;
+      });
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3200);
+      toastTimersRef.current.set(id, timer);
     },
     [],
   );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
 
   const applySnapshot = useCallback((snap: DesktopSnapshot) => {
     setStatus(snap.status);
@@ -263,8 +297,8 @@ export function useForkStore() {
     activities,
     settings,
     skillClients,
-    toast,
-    setToast,
+    toasts,
+    dismissToast,
     refresh,
     initializeVault,
     unlockWithPassphrase,

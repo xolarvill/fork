@@ -13,8 +13,13 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CollapsibleTagBar } from "@/components/ui/collapsible-tag-bar";
 import { Card, Input, Switch, Textarea } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
+import {
+  cloneTemplateFields,
+  PROFILE_TEMPLATES,
+} from "@/data/profileTemplates";
 import {
   CATEGORY_META,
   cn,
@@ -37,61 +42,6 @@ interface VaultViewProps {
   onDeleteProfile: (id: string) => void;
   onImportSamples?: () => void;
 }
-
-const TEMPLATES: {
-  key: string;
-  label: string;
-  category: ProfileCategory;
-  name: string;
-  slug: string;
-  fields: SecretField[];
-}[] = [
-  {
-    key: "shopify",
-    label: "Shopify Admin",
-    category: "shopify",
-    name: "新 Shopify 店铺",
-    slug: "shopify-new",
-    fields: [
-      { key: "domain", label: "店铺域名", kind: "text", value: "" },
-      { key: "admin_token", label: "Admin Access Token", kind: "secret", value: "" },
-      { key: "api_version", label: "API 版本", kind: "text", value: "2026-10" },
-    ],
-  },
-  {
-    key: "google-sa",
-    label: "Google Service Account",
-    category: "google",
-    name: "新 Google 服务账号",
-    slug: "google-sa-new",
-    fields: [
-      { key: "property_id", label: "Property ID / Site URL", kind: "text", value: "" },
-      {
-        key: "service_account_json",
-        label: "Service Account JSON",
-        kind: "file",
-        value: "",
-        fileName: "",
-      },
-    ],
-  },
-  {
-    key: "api-key",
-    label: "通用 API Key",
-    category: "ai",
-    name: "新 API 服务",
-    slug: "api-new",
-    fields: [{ key: "api_key", label: "API Key", kind: "secret", value: "" }],
-  },
-  {
-    key: "custom",
-    label: "自定义",
-    category: "custom",
-    name: "",
-    slug: "",
-    fields: [{ key: "token", label: "凭证值", kind: "secret", value: "" }],
-  },
-];
 
 export function VaultView({
   profiles,
@@ -162,38 +112,21 @@ export function VaultView({
       </header>
 
       <div className="flex-1 overflow-y-auto px-7 py-5">
-        <div className="mb-4 flex flex-wrap items-center gap-1.5">
-          {(["all", "shopify", "google", "ai", "ads", "custom"] as const).map((cat) => {
-            const active = category === cat;
-            const label = cat === "all" ? "全部" : CATEGORY_META[cat].label;
-            const count =
-              cat === "all"
-                ? profiles.length
-                : profiles.filter((p) => p.category === cat).length;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                  active
-                    ? "border-zinc-900 bg-zinc-900 text-white"
-                    : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900",
-                )}
-              >
-                <span>{label}</span>
-                <span
-                  className={cn(
-                    "tabular-nums text-[11px]",
-                    active ? "text-zinc-300" : "text-zinc-400",
-                  )}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+        <div className="mb-4">
+          <CollapsibleTagBar
+            activeKey={category}
+            onSelect={(k) => setCategory(k as ProfileCategory | "all")}
+            items={(
+              ["all", "shopify", "google", "meta", "ai", "ads", "custom"] as const
+            ).map((cat) => ({
+              key: cat,
+              label: cat === "all" ? "全部" : CATEGORY_META[cat].label,
+              count:
+                cat === "all"
+                  ? profiles.length
+                  : profiles.filter((p) => p.category === cat).length,
+            }))}
+          />
         </div>
 
         {filtered.length === 0 ? (
@@ -389,7 +322,7 @@ function ProfileEditorModal({
   const [description, setDescription] = useState(initial?.description ?? "");
   const [highSensitivity, setHighSensitivity] = useState(initial?.highSensitivity ?? false);
   const [fields, setFields] = useState<SecretField[]>(
-    initial?.fields ?? TEMPLATES[0].fields.map((f) => ({ ...f })),
+    initial?.fields ?? cloneTemplateFields(PROFILE_TEMPLATES[0]),
   );
   const [dragOver, setDragOver] = useState(false);
   const [jsonMeta, setJsonMeta] = useState<string | null>(null);
@@ -408,18 +341,18 @@ function ProfileEditorModal({
     setFields(
       initial?.fields
         ? initial.fields.map((f) => ({ ...f }))
-        : TEMPLATES[0].fields.map((f) => ({ ...f })),
+        : cloneTemplateFields(PROFILE_TEMPLATES[0]),
     );
     setJsonMeta(null);
   }
 
   const applyTemplate = (tplKey: string) => {
-    const tpl = TEMPLATES.find((t) => t.key === tplKey);
+    const tpl = PROFILE_TEMPLATES.find((t) => t.key === tplKey);
     if (!tpl) return;
     setCategory(tpl.category);
     setName(tpl.name);
     setSlug(tpl.slug);
-    setFields(tpl.fields.map((f) => ({ ...f })));
+    setFields(cloneTemplateFields(tpl));
     setJsonMeta(null);
   };
 
@@ -519,7 +452,7 @@ function ProfileEditorModal({
           <div>
             <p className="mb-1.5 text-xs font-medium text-zinc-600">常用模板</p>
             <div className="flex flex-wrap gap-1.5">
-              {TEMPLATES.map((tpl) => (
+              {PROFILE_TEMPLATES.map((tpl) => (
                 <button
                   key={tpl.key}
                   type="button"

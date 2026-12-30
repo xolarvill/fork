@@ -35,6 +35,7 @@ pub struct SecretFieldMeta {
 pub enum ProfileCategory {
     Shopify,
     Google,
+    Meta,
     Ai,
     Ads,
     Custom,

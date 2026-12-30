@@ -40,9 +40,16 @@ const NAV_ITEMS: { key: NavTab; label: string; icon: typeof KeyRound }[] = [
 export function MainApp() {
   const [tab, setTab] = useState<NavTab>("vault");
   const [maximized, setMaximized] = useState(false);
+  const [inOnboarding, setInOnboarding] = useState(false);
   const store = useForkStore();
   const mac = isMacOS();
   const inTauri = isTauriRuntime();
+
+  useEffect(() => {
+    if (!store.loading && !store.status.initialized) {
+      setInOnboarding(true);
+    }
+  }, [store.loading, store.status.initialized]);
 
   useEffect(() => {
     if (!inTauri) return;
@@ -137,7 +144,7 @@ export function MainApp() {
     );
   }
 
-  if (!store.status.initialized) {
+  if (inOnboarding || !store.status.initialized) {
     return (
       <div
         className={cn(
@@ -147,8 +154,14 @@ export function MainApp() {
       >
         {WindowControls}
         <OnboardingView
+          vaultInitialized={store.status.initialized}
           biometricAvailable={store.status.biometricAvailable}
           onInitialize={store.initializeVault}
+          onCreateFirstProfile={async (profile) => {
+            await store.upsertProfile(profile, true);
+          }}
+          onImportSamples={store.importSamples}
+          onComplete={() => setInOnboarding(false)}
         />
       </div>
     );
@@ -324,37 +337,44 @@ export function MainApp() {
           )}
         </div>
 
-        {store.toast && (
-          <div className="pointer-events-auto absolute right-6 bottom-6 z-40 flex max-w-sm items-start gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.08)]">
-            <span
-              className={cn(
-                "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                store.toast.tone === "emerald"
-                  ? "bg-emerald-500"
-                  : store.toast.tone === "amber"
-                    ? "bg-amber-500"
-                    : store.toast.tone === "rose"
-                      ? "bg-rose-500"
-                      : "bg-zinc-400",
-              )}
-            />
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-medium text-zinc-900">
-                {store.toast.title}
-              </p>
-              {store.toast.description && (
-                <p className="mt-0.5 text-xs text-zinc-500">
-                  {store.toast.description}
-                </p>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => store.setToast(null)}
-              className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+        {store.toasts.length > 0 && (
+          <div className="pointer-events-none absolute right-6 bottom-6 z-40 flex flex-col items-end gap-2">
+            {store.toasts.map((t) => (
+              <div
+                key={t.id}
+                className="pointer-events-auto flex w-max max-w-sm items-start gap-2.5 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.08)]"
+              >
+                <span
+                  className={cn(
+                    "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                    t.tone === "emerald"
+                      ? "bg-emerald-500"
+                      : t.tone === "amber"
+                        ? "bg-amber-500"
+                        : t.tone === "rose"
+                          ? "bg-rose-500"
+                          : "bg-zinc-400",
+                  )}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] leading-snug font-medium text-zinc-900">
+                    {t.title}
+                  </p>
+                  {t.description && (
+                    <p className="mt-0.5 text-xs text-zinc-500">
+                      {t.description}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => store.dismissToast(t.id)}
+                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </main>
