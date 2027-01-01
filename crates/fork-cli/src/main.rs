@@ -51,11 +51,13 @@ enum Commands {
         slug: Option<String>,
         #[arg(long)]
         name: Option<String>,
+        /// Category: shopify, google, meta, ai, ads, custom
         #[arg(long)]
         category: Option<String>,
+        /// Template preset: shopify, ga4, gsc, meta, openai, stripe, custom
         #[arg(long)]
         template: Option<String>,
-        /// Field spec: key[:kind[:label[:default]]] (repeatable)
+        /// Field spec: key[:text|secret|file[:label[:default]]] (repeatable; quote in PowerShell)
         #[arg(long = "field")]
         fields: Vec<String>,
         /// Env var mapping: ENV_VAR=field_key (repeatable)
@@ -66,9 +68,12 @@ enum Commands {
         file_mappings: Vec<String>,
         #[arg(long)]
         slot: Option<String>,
-        /// Optional fork.toml to bind and update automatically after creation
+        /// Optional fork.toml to create/update and bind automatically after approval
         #[arg(short, long)]
         manifest: Option<PathBuf>,
+        /// Optional project name when creating a new fork.toml (defaults to directory name)
+        #[arg(long)]
+        project_name: Option<String>,
         /// JSON file path (or '-' for stdin) containing an array of CreateProfileSpec
         #[arg(long)]
         spec: Option<PathBuf>,
@@ -230,9 +235,14 @@ fn send_ipc(data_dir: &Path, req: &IpcRequest) -> Result<IpcResponse, String> {
 }
 
 fn resolve_project_path(manifest_path: &Path) -> Result<String, String> {
-    let abs = fs::canonicalize(manifest_path).unwrap_or_else(|_| manifest_path.to_path_buf());
-    let parent = abs.parent().unwrap_or_else(|| Path::new("."));
-    Ok(parent.to_string_lossy().into_owned())
+    let parent_dir = match manifest_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => std::env::current_dir().map_err(|e| format!("get cwd: {e}"))?,
+    };
+    let canonical = fs::canonicalize(&parent_dir).unwrap_or(parent_dir);
+    let raw = canonical.to_string_lossy();
+    let cleaned = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    Ok(cleaned.to_string())
 }
 
 fn read_manifest(manifest_path: &Path) -> Result<String, String> {
@@ -413,6 +423,7 @@ fn main() -> ExitCode {
             let result = (|| -> Result<i32, String> {
                 let raw = read_manifest(&manifest)?;
                 let project_path = resolve_project_path(&manifest)?;
+                eprintln!("Waiting for Fork approval popup...");
                 match send_ipc(
                     &data_dir,
                     &IpcRequest::RequestApproval {
@@ -479,6 +490,7 @@ fn main() -> ExitCode {
             file_mappings,
             slot,
             manifest,
+            project_name: cli_project_name,
             spec,
             source,
             json,
@@ -518,25 +530,32 @@ fn main() -> ExitCode {
 
                 let (project_path, project_name) = if let Some(ref mp) = manifest {
                     let abs_dir = resolve_project_path(mp)?;
-                    let pname = if mp.exists() {
-                        fs::read_to_string(mp)
-                            .ok()
-                            .and_then(|raw| ForkManifest::parse(&raw).ok())
-                            .map(|m| m.project.name)
-                    } else {
-                        None
-                    }
-                    .unwrap_or_else(|| {
-                        Path::new(&abs_dir)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| "project".to_string())
-                    });
+                    let pname = cli_project_name
+                        .clone()
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| {
+                            if mp.exists() {
+                                fs::read_to_string(mp)
+                                    .ok()
+                                    .and_then(|raw| ForkManifest::parse(&raw).ok())
+                                    .map(|m| m.project.name)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or_else(|| {
+                            Path::new(&abs_dir)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| "project".to_string())
+                        });
                     (Some(abs_dir), Some(pname))
                 } else {
-                    (None, None)
+                    (None, cli_project_name.clone())
                 };
 
+                eprintln!("Waiting for Fork approval popup...");
                 match send_ipc(
                     &data_dir,
                     &IpcRequest::RequestCreate {
@@ -711,6 +730,7 @@ fn main() -> ExitCode {
                         return Err("未发现可迁移的凭证项".into());
                     }
 
+                    eprintln!("Waiting for Fork approval popup...");
                     match send_ipc(
                         &data_dir,
                         &IpcRequest::RequestMigration {

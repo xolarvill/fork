@@ -1035,8 +1035,9 @@ impl VaultStore {
 
 pub fn normalize_path(path: &str) -> String {
     let trimmed = path.trim().replace('/', "\\");
-    let no_trailing = trimmed.trim_end_matches('\\');
     if cfg!(target_os = "windows") {
+        let stripped = trimmed.strip_prefix(r"\\?\").unwrap_or(&trimmed);
+        let no_trailing = stripped.trim_end_matches('\\');
         no_trailing.to_lowercase()
     } else {
         path.trim().trim_end_matches('/').to_string()
@@ -1046,6 +1047,21 @@ pub fn normalize_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_path_strips_windows_verbatim_prefix() {
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(
+                normalize_path(r"\\?\D:\Coding\App\"),
+                normalize_path("d:/coding/app")
+            );
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert_eq!(normalize_path("/tmp/app/"), "/tmp/app");
+        }
+    }
 
     #[test]
     fn vault_init_unlock_catalog_while_locked_and_profile_crud() {
