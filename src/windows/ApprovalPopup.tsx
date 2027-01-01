@@ -9,6 +9,7 @@ import {
   Fingerprint,
   Lock,
   LockOpen,
+  MessageSquareText,
   ShieldAlert,
   Upload,
   X,
@@ -533,8 +534,23 @@ export function ApprovalPopup() {
             {request.projectPath}
           </p>
         )}
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <span className="text-[11px] text-zinc-500">{request.sourceLabel}</span>
+        {request.requestReason && (
+          <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-zinc-200/90 bg-white px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <MessageSquareText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-medium leading-relaxed text-zinc-800">
+                {request.requestReason}
+              </p>
+              <span className="mt-0.5 inline-block text-[10px] text-zinc-400">
+                来自 {request.sourceLabel}
+              </span>
+            </div>
+          </div>
+        )}
+        <div className={cn("flex flex-wrap items-center gap-2", request.requestReason ? "mt-2" : "mt-1")}>
+          {!request.requestReason && (
+            <span className="text-[11px] text-zinc-500">{request.sourceLabel}</span>
+          )}
           {request.sourceFiles && request.sourceFiles.length > 0 && (
             <span className="rounded bg-zinc-200/60 px-1.5 py-0.5 text-[10px] text-zinc-600">
               来源：{request.sourceFiles.join(", ")}（原文件不会被修改或删除）
@@ -628,6 +644,12 @@ export function ApprovalPopup() {
                       </Badge>
                     )}
                   </div>
+
+                  {item.reason && (
+                    <p className="mt-1 text-[11px] leading-snug text-zinc-500">
+                      {item.reason}
+                    </p>
+                  )}
 
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     {hasDraftOption || alternatives.length > 1 ? (

@@ -54,6 +54,8 @@ pub struct CreateProfileSpec {
     pub high_sensitivity: bool,
     #[serde(default)]
     pub fields: Vec<CreateProfileFieldSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +108,8 @@ pub enum IpcRequest {
         project_path: String,
         manifest_toml: String,
         source_label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     RequestCreate {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,12 +118,16 @@ pub enum IpcRequest {
         project_name: Option<String>,
         source_label: String,
         specs: Vec<CreateProfileSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     RequestMigration {
         project_path: String,
         project_name: String,
         source_label: String,
         items: Vec<MigrationItemSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     ResolveRun {
         project_path: String,

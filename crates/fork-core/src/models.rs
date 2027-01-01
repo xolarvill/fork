@@ -338,6 +338,8 @@ pub struct ApprovalRequest {
     pub source_files: Vec<String>,
     #[serde(default = "default_true")]
     pub bind_project: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

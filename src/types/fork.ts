@@ -126,6 +126,7 @@ export interface ApprovalRequest {
   biometricEnrolled?: boolean;
   sourceFiles?: string[];
   bindProject?: boolean;
+  requestReason?: string;
 }
 
 export type ApprovalDecision = "approve_bind" | "allow_once" | "reject";

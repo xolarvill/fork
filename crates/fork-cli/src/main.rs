@@ -42,6 +42,9 @@ enum Commands {
         manifest: PathBuf,
         #[arg(long, default_value = "fork CLI")]
         source: String,
+        /// Plain 1-sentence reason shown prominently in the Fork approval popup
+        #[arg(short = 'r', long)]
+        reason: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -79,6 +82,9 @@ enum Commands {
         spec: Option<PathBuf>,
         #[arg(long, default_value = "fork create")]
         source: String,
+        /// Plain 1-sentence reason shown prominently in the Fork approval popup
+        #[arg(short = 'r', long)]
+        reason: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -93,6 +99,9 @@ enum Commands {
         manifest: PathBuf,
         #[arg(long, default_value = "fork CLI")]
         source: String,
+        /// Plain 1-sentence reason shown if authorization is needed
+        #[arg(short = 'r', long)]
+        reason: Option<String>,
         #[arg(last = true, required = true)]
         cmd: Vec<String>,
     },
@@ -129,6 +138,9 @@ enum MigrateAction {
         manifest: PathBuf,
         #[arg(long, default_value = "Agent")]
         source: String,
+        /// Plain 1-sentence reason shown prominently in the Fork approval popup
+        #[arg(short = 'r', long)]
+        reason: Option<String>,
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         write_manifest: bool,
         #[arg(long)]
@@ -418,6 +430,7 @@ fn main() -> ExitCode {
         Commands::Request {
             manifest,
             source,
+            reason,
             json,
         } => {
             let result = (|| -> Result<i32, String> {
@@ -430,6 +443,7 @@ fn main() -> ExitCode {
                         project_path,
                         manifest_toml: raw,
                         source_label: source,
+                        reason,
                     },
                 )? {
                     IpcResponse::Approved {
@@ -493,6 +507,7 @@ fn main() -> ExitCode {
             project_name: cli_project_name,
             spec,
             source,
+            reason,
             json,
         } => {
             let result = (|| -> Result<i32, String> {
@@ -525,6 +540,7 @@ fn main() -> ExitCode {
                         template,
                         high_sensitivity: false,
                         fields: field_specs,
+                        reason: None,
                     }]
                 };
 
@@ -563,6 +579,7 @@ fn main() -> ExitCode {
                         project_name: project_name.clone(),
                         source_label: source,
                         specs: specs.clone(),
+                        reason,
                     },
                 )? {
                     IpcResponse::Approved {
@@ -701,6 +718,7 @@ fn main() -> ExitCode {
                     plan,
                     manifest,
                     source,
+                    reason,
                     write_manifest,
                     json,
                 } => (|| -> Result<i32, String> {
@@ -738,6 +756,7 @@ fn main() -> ExitCode {
                             project_name: raw.scan.project_name.clone(),
                             source_label: source,
                             items: items.clone(),
+                            reason,
                         },
                     )? {
                         IpcResponse::Approved {
@@ -851,6 +870,7 @@ fn main() -> ExitCode {
         Commands::Run {
             manifest,
             source,
+            reason,
             cmd,
         } => {
             let result = (|| -> Result<i32, String> {
@@ -870,12 +890,23 @@ fn main() -> ExitCode {
                     IpcResponse::Error { code, .. }
                         if code == "approval_required" || code == "vault_locked" =>
                     {
+                        let effective_reason = reason.or_else(|| {
+                            let preview = cmd.join(" ");
+                            let short = if preview.len() > 80 {
+                                format!("{}...", &preview[..80])
+                            } else {
+                                preview
+                            };
+                            Some(format!("运行命令：{short}"))
+                        });
+                        eprintln!("Waiting for Fork approval popup...");
                         match send_ipc(
                             &data_dir,
                             &IpcRequest::RequestApproval {
                                 project_path: project_path.clone(),
                                 manifest_toml: raw.clone(),
                                 source_label: source,
+                                reason: effective_reason,
                             },
                         )? {
                             IpcResponse::Approved { .. } => {

@@ -412,7 +412,7 @@ description: Wire project credentials through the local Fork gateway without rea
 
 1. Run \`fork catalog --json\` to discover available profile slugs and field names (never values).
 2. Write a secret-free \`fork.toml\` in the project root mapping profile slots to standard env vars / files.
-3. Run \`fork request --manifest fork.toml --source "Agent"\` once — Fork merges all required profiles into a single user approval popup.
+3. Run \`fork request --manifest fork.toml --source "Agent" --reason "..."\` once — always include a plain 1-sentence \`--reason\` explaining why the credentials are needed.
 4. Execute commands via \`fork run -- <cmd>\` (\`-m/--manifest\` defaults to \`./fork.toml\`). Only \`secret\` fields (>= 6 chars) are redacted to \`***\`.
 5. Popup commands block waiting for user approval (\`Waiting for Fork approval popup...\`). Run \`fork status\` if the daemon is unreachable. Never ask the user to paste API keys, JSON credentials, R2 Secret Keys, or Fork Master Passphrases into chat.
 

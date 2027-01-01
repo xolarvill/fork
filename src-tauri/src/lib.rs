@@ -1344,6 +1344,7 @@ fn trigger_test_approval(
         biometric_enrolled: enrolled,
         source_files: Vec::new(),
         bind_project: true,
+        request_reason: Some("运行财务对账脚本，拉取主站订单与分析数据".into()),
     };
     open_approval_window(&app, core.inner(), req, None, HashMap::new())
 }

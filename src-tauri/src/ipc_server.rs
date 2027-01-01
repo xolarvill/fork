@@ -184,13 +184,22 @@ fn process_request(req: IpcRequest, app: &AppHandle, core: &Arc<DaemonCore>) -> 
             project_path,
             manifest_toml,
             source_label,
-        } => handle_request_approval(app, core, &project_path, &manifest_toml, &source_label),
+            reason,
+        } => handle_request_approval(
+            app,
+            core,
+            &project_path,
+            &manifest_toml,
+            &source_label,
+            reason.as_deref(),
+        ),
 
         IpcRequest::RequestCreate {
             project_path,
             project_name,
             source_label,
             specs,
+            reason,
         } => handle_request_create(
             app,
             core,
@@ -198,6 +207,7 @@ fn process_request(req: IpcRequest, app: &AppHandle, core: &Arc<DaemonCore>) -> 
             project_name.as_deref(),
             &source_label,
             &specs,
+            reason.as_deref(),
         ),
 
         IpcRequest::RequestMigration {
@@ -205,7 +215,16 @@ fn process_request(req: IpcRequest, app: &AppHandle, core: &Arc<DaemonCore>) -> 
             project_name,
             source_label,
             items,
-        } => handle_request_migration(app, core, &project_path, &project_name, &source_label, &items),
+            reason,
+        } => handle_request_migration(
+            app,
+            core,
+            &project_path,
+            &project_name,
+            &source_label,
+            &items,
+            reason.as_deref(),
+        ),
 
         IpcRequest::ResolveRun {
             project_path,
@@ -402,6 +421,7 @@ fn handle_request_approval(
     project_path: &str,
     manifest_toml: &str,
     source_label: &str,
+    reason: Option<&str>,
 ) -> IpcResponse {
     let manifest = match ForkManifest::parse(manifest_toml) {
         Ok(m) => m,
@@ -492,6 +512,23 @@ fn handle_request_approval(
         };
     }
 
+    let has_create = missing_items
+        .iter()
+        .any(|i| i.mode == ApprovalItemMode::CreateNew);
+    let request_reason = reason
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if has_create {
+                "请求新建缺失凭证并授权当前项目使用".to_string()
+            } else if existing_proj.is_some() {
+                format!("项目新增了 {} 项凭证请求，需增量授权", missing_items.len())
+            } else {
+                format!("请求授权当前项目使用以下 {} 组凭证", missing_items.len())
+            }
+        });
+
     let request = ApprovalRequest {
         id: new_id("req"),
         scenario_key: "cli".into(),
@@ -509,6 +546,7 @@ fn handle_request_approval(
         biometric_enrolled,
         source_files: Vec::new(),
         bind_project: true,
+        request_reason: Some(request_reason),
     };
 
     await_approval_response(app, core, request, HashMap::new())
@@ -521,6 +559,7 @@ fn handle_request_create(
     project_name: Option<&str>,
     source_label: &str,
     specs: &[CreateProfileSpec],
+    reason: Option<&str>,
 ) -> IpcResponse {
     if specs.is_empty() {
         return err_resp("invalid_request", "至少需要 1 个待创建的凭证定义");
@@ -643,7 +682,10 @@ fn handle_request_create(
                 slot,
                 requested_profile_id: existing_prof.id.clone(),
                 category: existing_prof.category,
-                reason: Some("金库中已存在同名凭证，可直接复用授权".into()),
+                reason: spec
+                    .reason
+                    .clone()
+                    .or_else(|| Some("金库中已存在同名凭证，可直接复用".into())),
                 mappings,
                 mode: ApprovalItemMode::BindExisting,
                 draft: None,
@@ -653,7 +695,7 @@ fn handle_request_create(
                 slot: slot.clone(),
                 requested_profile_id: format!("__create__:{slot}"),
                 category: draft.category,
-                reason: Some("请求新建凭证并加密入库".into()),
+                reason: spec.reason.clone(),
                 mappings,
                 mode: ApprovalItemMode::CreateNew,
                 draft: Some(draft),
@@ -674,6 +716,18 @@ fn handle_request_create(
         })
         .unwrap_or_else(|| "Fork 凭证库".to_string());
 
+    let request_reason = reason
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if project_path.is_some() {
+                format!("请求新建 {} 组凭证并绑定到当前项目", items.len())
+            } else {
+                format!("请求新建 {} 组凭证并保存到金库", items.len())
+            }
+        });
+
     let request = ApprovalRequest {
         id: new_id("req"),
         scenario_key: "create".into(),
@@ -691,6 +745,7 @@ fn handle_request_create(
         biometric_enrolled,
         source_files: Vec::new(),
         bind_project: project_path.is_some(),
+        request_reason: Some(request_reason),
     };
 
     await_approval_response(app, core, request, HashMap::new())
@@ -703,6 +758,7 @@ fn handle_request_migration(
     project_name: &str,
     source_label: &str,
     items_spec: &[MigrationItemSpec],
+    reason: Option<&str>,
 ) -> IpcResponse {
     if items_spec.is_empty() {
         return err_resp("invalid_request", "没有可迁移的凭证项");
@@ -749,7 +805,7 @@ fn handle_request_migration(
                     slot: item.slot.clone(),
                     requested_profile_id: existing_prof.id.clone(),
                     category: existing_prof.category,
-                    reason: Some("检测到与现有凭证值相同，建议直接复用".into()),
+                    reason: Some("与现有凭证值相同，建议直接复用".into()),
                     mappings,
                     mode: ApprovalItemMode::BindExisting,
                     draft: None,
@@ -792,7 +848,7 @@ fn handle_request_migration(
             slot: item.slot.clone(),
             requested_profile_id: format!("__import__:{}", item.slot),
             category: item.category,
-            reason: Some("从项目本地文件安全导入（原文件不会被修改或删除）".into()),
+            reason: None,
             mappings,
             mode: ApprovalItemMode::ImportFromSource,
             draft: Some(DraftProfileSpec {
@@ -805,6 +861,23 @@ fn handle_request_migration(
             }),
         });
     }
+
+    let source_files: Vec<String> = source_files_set.into_iter().collect();
+    let request_reason = reason
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if source_files.is_empty() {
+                format!("从项目本地文件导入并托管 {} 组凭证", approval_items.len())
+            } else {
+                format!(
+                    "从项目本地文件（{}）导入并托管 {} 组凭证",
+                    source_files.join(", "),
+                    approval_items.len()
+                )
+            }
+        });
 
     let request = ApprovalRequest {
         id: new_id("req"),
@@ -821,8 +894,9 @@ fn handle_request_migration(
         requested_at: now_iso(),
         available_profiles: catalog,
         biometric_enrolled,
-        source_files: source_files_set.into_iter().collect(),
+        source_files,
         bind_project: true,
+        request_reason: Some(request_reason),
     };
 
     await_approval_response(app, core, request, staged_import_fields)
