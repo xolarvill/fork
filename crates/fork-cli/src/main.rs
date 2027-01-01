@@ -42,7 +42,7 @@ enum Commands {
         manifest: PathBuf,
         #[arg(long, default_value = "fork CLI")]
         source: String,
-        /// Plain 1-sentence reason shown prominently in the Fork approval popup
+        /// Brief 1-line reason (<= 25 CJK / 48 chars; longer text is truncated)
         #[arg(short = 'r', long)]
         reason: Option<String>,
         #[arg(long)]
@@ -82,7 +82,7 @@ enum Commands {
         spec: Option<PathBuf>,
         #[arg(long, default_value = "fork create")]
         source: String,
-        /// Plain 1-sentence reason shown prominently in the Fork approval popup
+        /// Brief 1-line reason (<= 25 CJK / 48 chars; longer text is truncated)
         #[arg(short = 'r', long)]
         reason: Option<String>,
         #[arg(long)]
@@ -99,7 +99,7 @@ enum Commands {
         manifest: PathBuf,
         #[arg(long, default_value = "fork CLI")]
         source: String,
-        /// Plain 1-sentence reason shown if authorization is needed
+        /// Brief 1-line reason (<= 25 CJK / 48 chars; longer text is truncated)
         #[arg(short = 'r', long)]
         reason: Option<String>,
         #[arg(last = true, required = true)]
@@ -138,7 +138,7 @@ enum MigrateAction {
         manifest: PathBuf,
         #[arg(long, default_value = "Agent")]
         source: String,
-        /// Plain 1-sentence reason shown prominently in the Fork approval popup
+        /// Brief 1-line reason (<= 25 CJK / 48 chars; longer text is truncated)
         #[arg(short = 'r', long)]
         reason: Option<String>,
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]

@@ -36,9 +36,9 @@ Never ask the user to paste API keys, tokens, or Google Service Account JSON fil
 
 3. **Request batch authorization once**
    ```bash
-   fork request --manifest fork.toml --source "Agent" --reason "运行财务对账脚本，拉取主站订单与 GA4 数据"
+   fork request --manifest fork.toml --source "Agent" --reason "拉取订单与 GA4 数据"
    ```
-   **Always pass `--reason` (`-r`) with a direct, plain 1-sentence purpose in the user's language** so the user immediately understands why Fork is popping up without guessing.
+   **Always pass `--reason` (`-r`) — single-line, ≤ 25 Chinese chars / 48 chars max** (longer text is auto-truncated). Keep it dead simple so the user understands at a glance.
    Fork merges all referenced profiles into a single approval popup. If the project is already authorized, this succeeds silently with zero popups.
    - Commands that open a popup (`fork request`, `fork create`, `fork migrate apply`) block waiting for the user (and print `Waiting for Fork approval popup...` to stderr). Wait patiently for the user rather than killing the process.
    - If a command fails with a connection error, run `fork status` to verify the Fork desktop daemon is running.
@@ -67,7 +67,7 @@ When the user asks to migrate an existing project's `.env` or credential `.json`
    Fork returns only variable names, masked previews, suggested profile groupings, and SHA-256 deduplication matches against the unlocked vault. (You do not need to run `fork catalog` first, though you can inspect existing slugs if customizing `--plan <plan.json>`.)
 3. **Import and bind in a single native popup:**
    ```bash
-   fork migrate apply --path . --manifest fork.toml --source "Agent" --reason "迁移老项目 .env 与服务账号密钥到 Fork" --json
+   fork migrate apply --path . --manifest fork.toml --source "Agent" --reason "迁移 .env 密钥到 Fork" --json
    ```
    The user reviews reuse/import items in one Fork popup (and can switch any slot to reuse an existing profile). Fork reads plaintext strictly inside the local Rust daemon, encrypts it into the vault, writes `fork.toml`, and **binds the project immediately** (no extra `fork request` needed).
 4. **Verify via `fork run -- <cmd>`**.
@@ -83,7 +83,7 @@ When a project needs a credential that does not exist in Fork yet:
    Write `fork.toml` referencing the needed slot/slug and run `fork request --manifest fork.toml --source "Agent"`. Missing profiles appear as inline creation cards inside the same batch approval popup (the user can also switch to an existing profile).
 3. **Option B — Pre-fill templates/labels with `fork create`:**
    ```bash
-   fork create --slug resend-main --name "Resend" --category custom --slot resend --field 'api_key:secret:API Key' --field 'from_email:text:From Email' --env RESEND_API_KEY=api_key --env RESEND_FROM_EMAIL=from_email --manifest fork.toml --reason "为 send-test.mjs 新建 Resend 邮件凭证" --json
+   fork create --slug resend-main --name "Resend" --category custom --slot resend --field 'api_key:secret:API Key' --field 'from_email:text:From Email' --env RESEND_API_KEY=api_key --env RESEND_FROM_EMAIL=from_email --manifest fork.toml --reason "新建 Resend 邮件凭证" --json
    ```
    - Valid `--category` values: `shopify`, `google`, `meta`, `ai`, `ads`, `custom`.
    - Valid `--template` presets: `shopify`, `ga4`, `gsc`, `meta`, `openai`, `stripe`, `custom`.

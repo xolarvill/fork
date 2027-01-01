@@ -10,10 +10,10 @@ use fork_core::ipc::{
 };
 use fork_core::migrate;
 use fork_core::models::{
-    new_id, now_iso, ActivityEntry, ActivityType, ApprovalDecision, ApprovalItemMode,
-    ApprovalProfileRequest, ApprovalRequest, ApprovalResolution, DraftFieldSpec, DraftProfileSpec,
-    ProfileCategory, ProfileEnvMapping, ProjectProfileBinding, ProjectStatus, SecretField,
-    SecretFieldKind,
+    new_id, now_iso, sanitize_reason, ActivityEntry, ActivityType, ApprovalDecision,
+    ApprovalItemMode, ApprovalProfileRequest, ApprovalRequest, ApprovalResolution, DraftFieldSpec,
+    DraftProfileSpec, ProfileCategory, ProfileEnvMapping, ProjectProfileBinding, ProjectStatus,
+    SecretField, SecretFieldKind, MAX_ITEM_REASON_CHARS, MAX_REQUEST_REASON_CHARS,
 };
 use fork_core::ForkManifest;
 use tauri::AppHandle;
@@ -515,19 +515,15 @@ fn handle_request_approval(
     let has_create = missing_items
         .iter()
         .any(|i| i.mode == ApprovalItemMode::CreateNew);
-    let request_reason = reason
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            if has_create {
-                "请求新建缺失凭证并授权当前项目使用".to_string()
-            } else if existing_proj.is_some() {
-                format!("项目新增了 {} 项凭证请求，需增量授权", missing_items.len())
-            } else {
-                format!("请求授权当前项目使用以下 {} 组凭证", missing_items.len())
-            }
-        });
+    let request_reason = sanitize_reason(reason, MAX_REQUEST_REASON_CHARS).unwrap_or_else(|| {
+        if has_create {
+            "请求新建缺失凭证并授权当前项目使用".to_string()
+        } else if existing_proj.is_some() {
+            format!("项目新增了 {} 项凭证请求，需增量授权", missing_items.len())
+        } else {
+            format!("请求授权当前项目使用以下 {} 组凭证", missing_items.len())
+        }
+    });
 
     let request = ApprovalRequest {
         id: new_id("req"),
@@ -682,9 +678,7 @@ fn handle_request_create(
                 slot,
                 requested_profile_id: existing_prof.id.clone(),
                 category: existing_prof.category,
-                reason: spec
-                    .reason
-                    .clone()
+                reason: sanitize_reason(spec.reason.as_deref(), MAX_ITEM_REASON_CHARS)
                     .or_else(|| Some("金库中已存在同名凭证，可直接复用".into())),
                 mappings,
                 mode: ApprovalItemMode::BindExisting,
@@ -695,7 +689,7 @@ fn handle_request_create(
                 slot: slot.clone(),
                 requested_profile_id: format!("__create__:{slot}"),
                 category: draft.category,
-                reason: spec.reason.clone(),
+                reason: sanitize_reason(spec.reason.as_deref(), MAX_ITEM_REASON_CHARS),
                 mappings,
                 mode: ApprovalItemMode::CreateNew,
                 draft: Some(draft),
@@ -716,17 +710,13 @@ fn handle_request_create(
         })
         .unwrap_or_else(|| "Fork 凭证库".to_string());
 
-    let request_reason = reason
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            if project_path.is_some() {
-                format!("请求新建 {} 组凭证并绑定到当前项目", items.len())
-            } else {
-                format!("请求新建 {} 组凭证并保存到金库", items.len())
-            }
-        });
+    let request_reason = sanitize_reason(reason, MAX_REQUEST_REASON_CHARS).unwrap_or_else(|| {
+        if project_path.is_some() {
+            format!("请求新建 {} 组凭证并绑定到当前项目", items.len())
+        } else {
+            format!("请求新建 {} 组凭证并保存到金库", items.len())
+        }
+    });
 
     let request = ApprovalRequest {
         id: new_id("req"),
@@ -863,21 +853,21 @@ fn handle_request_migration(
     }
 
     let source_files: Vec<String> = source_files_set.into_iter().collect();
-    let request_reason = reason
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            if source_files.is_empty() {
-                format!("从项目本地文件导入并托管 {} 组凭证", approval_items.len())
-            } else {
-                format!(
-                    "从项目本地文件（{}）导入并托管 {} 组凭证",
+    let request_reason = sanitize_reason(reason, MAX_REQUEST_REASON_CHARS).unwrap_or_else(|| {
+        if source_files.is_empty() {
+            format!("从项目本地文件导入并托管 {} 组凭证", approval_items.len())
+        } else {
+            sanitize_reason(
+                Some(&format!(
+                    "从本地文件（{}）导入 {} 组凭证",
                     source_files.join(", "),
                     approval_items.len()
-                )
-            }
-        });
+                )),
+                MAX_REQUEST_REASON_CHARS,
+            )
+            .unwrap_or_else(|| format!("从本地文件导入 {} 组凭证", approval_items.len()))
+        }
+    });
 
     let request = ApprovalRequest {
         id: new_id("req"),

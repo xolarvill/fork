@@ -538,7 +538,10 @@ export function ApprovalPopup() {
           <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-zinc-200/90 bg-white px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
             <MessageSquareText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
             <div className="min-w-0 flex-1">
-              <p className="text-[12px] font-medium leading-relaxed text-zinc-800">
+              <p
+                title={request.requestReason}
+                className="line-clamp-2 text-[12px] font-medium leading-relaxed text-zinc-800"
+              >
                 {request.requestReason}
               </p>
               <span className="mt-0.5 inline-block text-[10px] text-zinc-400">
@@ -646,7 +649,10 @@ export function ApprovalPopup() {
                   </div>
 
                   {item.reason && (
-                    <p className="mt-1 text-[11px] leading-snug text-zinc-500">
+                    <p
+                      title={item.reason}
+                      className="mt-1 truncate text-[11px] leading-snug text-zinc-500"
+                    >
                       {item.reason}
                     </p>
                   )}

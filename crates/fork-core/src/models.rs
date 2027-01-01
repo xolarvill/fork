@@ -387,8 +387,50 @@ pub struct DesktopSnapshot {
     pub sync_status: crate::sync::SyncStatusView,
 }
 
+pub const MAX_REQUEST_REASON_CHARS: usize = 48;
+pub const MAX_ITEM_REASON_CHARS: usize = 36;
+
+/// Collapse newlines/whitespace into a single line and truncate cleanly by Unicode char count.
+pub fn sanitize_reason(raw: Option<&str>, max_chars: usize) -> Option<String> {
+    let collapsed = raw?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    if max_chars == 0 {
+        return None;
+    }
+    let count = collapsed.chars().count();
+    if count <= max_chars {
+        return Some(collapsed);
+    }
+    let cut: String = collapsed.chars().take(max_chars.saturating_sub(1)).collect();
+    Some(format!("{}…", cut.trim_end()))
+}
+
 pub fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_reason_collapses_whitespace_and_truncates() {
+        assert_eq!(sanitize_reason(None, 48), None);
+        assert_eq!(sanitize_reason(Some("   \n\t "), 48), None);
+        assert_eq!(
+            sanitize_reason(Some("  拉取订单\n  与   GA4 数据  "), 48),
+            Some("拉取订单 与 GA4 数据".to_string())
+        );
+        let long = "这是一个非常非常非常长的申请理由，超过了十二个字符的限制";
+        let out = sanitize_reason(Some(long), 12).unwrap();
+        assert_eq!(out.chars().count(), 12);
+        assert!(out.ends_with('…'));
+    }
 }
 
 pub fn new_id(prefix: &str) -> String {
