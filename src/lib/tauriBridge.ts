@@ -64,8 +64,9 @@ export const invokeSaveSettings = (settings: VaultSettings) =>
   coreInvoke<DesktopSnapshot>("save_settings", { settings });
 export const invokeToggleSkillInstall = (clientId: string, install: boolean) =>
   coreInvoke<SkillClient[]>("toggle_skill_install", { clientId, install });
-export const invokeTriggerTestApproval = () =>
-  coreInvoke<void>("trigger_test_approval");
+export const invokeTriggerTestApproval = (
+  scenario?: "bind" | "migrate" | "create",
+) => coreInvoke<void>("trigger_test_approval", { scenario });
 export const invokeCheckForUpdates = () =>
   coreInvoke<UpdateInfo>("check_for_updates");
 export const invokeDownloadUpdate = (url: string, fileName: string) =>

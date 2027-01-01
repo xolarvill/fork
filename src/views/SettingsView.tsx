@@ -69,7 +69,7 @@ interface SettingsViewProps {
   onOpenReleasePage: () => void;
   onReplayOnboarding: () => void;
   onExportLogs: () => void;
-  onTestApproval: () => void;
+  onTestApproval: (scenario?: "bind" | "migrate" | "create") => void;
 }
 
 const LOCK_OPTIONS: { value: AutoLockPolicy; label: string }[] = [
@@ -152,6 +152,7 @@ export function SettingsView({
   const [syncLoaded, setSyncLoaded] = useState(false);
   const [savingSync, setSavingSync] = useState(false);
   const [syncWizardOpen, setSyncWizardOpen] = useState(false);
+  const [syncWizardPreview, setSyncWizardPreview] = useState(false);
   const [showManualSyncEdit, setShowManualSyncEdit] = useState(false);
   const [copiedVaultId, setCopiedVaultId] = useState(false);
   const mac = isMacOS();
@@ -459,7 +460,13 @@ export function SettingsView({
                   {syncing ? "同步中..." : "立即同步"}
                 </Button>
               ) : (
-                <Button size="sm" onClick={() => setSyncWizardOpen(true)}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setSyncWizardPreview(false);
+                    setSyncWizardOpen(true);
+                  }}
+                >
                   配置云同步
                 </Button>
               )}
@@ -513,7 +520,10 @@ export function SettingsView({
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setSyncWizardOpen(true)}
+                      onClick={() => {
+                        setSyncWizardPreview(false);
+                        setSyncWizardOpen(true);
+                      }}
                     >
                       <Settings2 className="h-3 w-3" />
                       向导配置
@@ -668,19 +678,52 @@ export function SettingsView({
                 </h2>
                 <Badge variant="amber">DEV</Badge>
               </div>
-              <div className="flex items-center justify-between gap-4 px-5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
                 <span className="text-[13px] text-zinc-800">引导流程</span>
-                <Button variant="outline" size="sm" onClick={onReplayOnboarding}>
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  重新打开 Onboarding
-                </Button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button variant="outline" size="sm" onClick={onReplayOnboarding}>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    首次 Onboarding
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSyncWizardPreview(true);
+                      setSyncWizardOpen(true);
+                    }}
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    云同步向导
+                  </Button>
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-4 px-5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
                 <span className="text-[13px] text-zinc-800">审批弹窗</span>
-                <Button variant="outline" size="sm" onClick={onTestApproval}>
-                  <Sparkles className="h-3.5 w-3.5" />
-                  测试弹窗
-                </Button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onTestApproval("bind")}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    批量授权
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onTestApproval("migrate")}
+                  >
+                    迁移导入
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onTestApproval("create")}
+                  >
+                    缺凭证新建
+                  </Button>
+                </div>
               </div>
               <div className="flex items-center justify-between gap-4 px-5 py-3">
                 <span className="text-[13px] text-zinc-800">诊断日志</span>
@@ -711,7 +754,11 @@ export function SettingsView({
         open={syncWizardOpen}
         initialConfig={syncConfig}
         localVaultId={syncStatus.vaultId}
-        onClose={() => setSyncWizardOpen(false)}
+        previewMode={syncWizardPreview}
+        onClose={() => {
+          setSyncWizardOpen(false);
+          setSyncWizardPreview(false);
+        }}
         onTestConnection={onTestSyncConnection}
         onComplete={async (cfg) => {
           await onSaveSyncConfig(cfg);

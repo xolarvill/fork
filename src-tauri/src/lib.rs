@@ -1298,6 +1298,7 @@ fn open_approval_popup(
 fn trigger_test_approval(
     app: AppHandle,
     core: State<'_, Arc<DaemonCore>>,
+    scenario: Option<String>,
 ) -> Result<(), String> {
     let (catalog, enrolled) = {
         let store = core.store.lock().map_err(|e| e.to_string())?;
@@ -1306,45 +1307,255 @@ fn trigger_test_approval(
             store.has_os_wrapped_vmk().unwrap_or(false),
         )
     };
-    if catalog.is_empty() {
-        return Err("请先在凭证库添加至少 1 个凭证包".into());
-    }
-    let items: Vec<ApprovalProfileRequest> = catalog
-        .iter()
-        .take(3)
-        .map(|p| ApprovalProfileRequest {
-            slot: p.slug.replace('-', "_"),
-            requested_profile_id: p.id.clone(),
-            category: p.category,
-            reason: None,
-            mappings: p
-                .fields
-                .iter()
-                .map(|f| fork_core::models::ProfileEnvMapping {
-                    env_var: format!("{}_{}", p.slug.replace('-', "_"), f.key).to_uppercase(),
-                    field_key: f.key.clone(),
-                    is_file: matches!(f.kind, fork_core::models::SecretFieldKind::File),
-                })
-                .collect(),
-            mode: ApprovalItemMode::BindExisting,
-            draft: None,
-        })
-        .collect();
+    let mode = scenario.as_deref().unwrap_or("bind");
 
-    let req = ApprovalRequest {
-        id: new_id("req"),
-        scenario_key: "test".into(),
-        project_name: "demo-project".into(),
-        project_path: "DEMO".into(),
-        source_label: "Fork 测试弹窗".into(),
-        is_incremental: false,
-        items,
-        requested_at: now_iso(),
-        available_profiles: catalog,
-        biometric_enrolled: enrolled,
-        source_files: Vec::new(),
-        bind_project: true,
-        request_reason: Some("运行财务对账脚本，拉取主站订单与分析数据".into()),
+    let req = match mode {
+        "migrate" => {
+            let mut items: Vec<ApprovalProfileRequest> = Vec::new();
+            if let Some(first) = catalog.first() {
+                items.push(ApprovalProfileRequest {
+                    slot: "existing_shop".into(),
+                    requested_profile_id: first.id.clone(),
+                    category: first.category,
+                    reason: Some("与现有凭证值相同，建议直接复用".into()),
+                    mappings: first
+                        .fields
+                        .iter()
+                        .take(2)
+                        .map(|f| fork_core::models::ProfileEnvMapping {
+                            env_var: format!("{}_{}", first.slug.replace('-', "_"), f.key)
+                                .to_uppercase(),
+                            field_key: f.key.clone(),
+                            is_file: matches!(f.kind, fork_core::models::SecretFieldKind::File),
+                        })
+                        .collect(),
+                    mode: ApprovalItemMode::BindExisting,
+                    draft: None,
+                });
+            }
+            items.push(ApprovalProfileRequest {
+                slot: "shopify".into(),
+                requested_profile_id: "__import__:shopify".into(),
+                category: fork_core::models::ProfileCategory::Shopify,
+                reason: None,
+                mappings: vec![
+                    fork_core::models::ProfileEnvMapping {
+                        env_var: "SHOPIFY_DOMAIN".into(),
+                        field_key: "domain".into(),
+                        is_file: false,
+                    },
+                    fork_core::models::ProfileEnvMapping {
+                        env_var: "SHOPIFY_ADMIN_TOKEN".into(),
+                        field_key: "admin_token".into(),
+                        is_file: false,
+                    },
+                ],
+                mode: ApprovalItemMode::ImportFromSource,
+                draft: Some(fork_core::models::DraftProfileSpec {
+                    suggested_slug: "demo-shopify".into(),
+                    suggested_name: "Shopify 主站".into(),
+                    category: fork_core::models::ProfileCategory::Shopify,
+                    high_sensitivity: false,
+                    fields: vec![
+                        fork_core::models::DraftFieldSpec {
+                            key: "domain".into(),
+                            label: "Domain".into(),
+                            kind: fork_core::models::SecretFieldKind::Text,
+                            default_value: None,
+                            masked_preview: Some("demo••••.com".into()),
+                            source_file: Some(".env".into()),
+                            source_var: Some("SHOPIFY_DOMAIN".into()),
+                        },
+                        fork_core::models::DraftFieldSpec {
+                            key: "admin_token".into(),
+                            label: "Admin Token".into(),
+                            kind: fork_core::models::SecretFieldKind::Secret,
+                            default_value: None,
+                            masked_preview: Some("shpa••••7766".into()),
+                            source_file: Some(".env".into()),
+                            source_var: Some("SHOPIFY_ADMIN_TOKEN".into()),
+                        },
+                    ],
+                    matched_existing_profile_id: None,
+                }),
+            });
+            items.push(ApprovalProfileRequest {
+                slot: "ga4".into(),
+                requested_profile_id: "__import__:ga4".into(),
+                category: fork_core::models::ProfileCategory::Google,
+                reason: None,
+                mappings: vec![fork_core::models::ProfileEnvMapping {
+                    env_var: "GOOGLE_APPLICATION_CREDENTIALS".into(),
+                    field_key: "service_account_json".into(),
+                    is_file: true,
+                }],
+                mode: ApprovalItemMode::ImportFromSource,
+                draft: Some(fork_core::models::DraftProfileSpec {
+                    suggested_slug: "demo-ga4".into(),
+                    suggested_name: "GA4 分析".into(),
+                    category: fork_core::models::ProfileCategory::Google,
+                    high_sensitivity: false,
+                    fields: vec![fork_core::models::DraftFieldSpec {
+                        key: "service_account_json".into(),
+                        label: "Service Account JSON".into(),
+                        kind: fork_core::models::SecretFieldKind::File,
+                        default_value: None,
+                        masked_preview: Some("Service Account JSON (165 bytes)".into()),
+                        source_file: Some("ga4-demo-sa.json".into()),
+                        source_var: None,
+                    }],
+                    matched_existing_profile_id: None,
+                }),
+            });
+            ApprovalRequest {
+                id: new_id("req"),
+                scenario_key: "test-migrate".into(),
+                project_name: "legacy-shop-bot".into(),
+                project_path: "DEMO".into(),
+                source_label: "Fork 测试弹窗".into(),
+                is_incremental: false,
+                items,
+                requested_at: now_iso(),
+                available_profiles: catalog,
+                biometric_enrolled: enrolled,
+                source_files: vec![".env".into(), "ga4-demo-sa.json".into()],
+                bind_project: true,
+                request_reason: Some("迁移 .env 与服务账号密钥到 Fork".into()),
+            }
+        }
+        "create" => ApprovalRequest {
+            id: new_id("req"),
+            scenario_key: "test-create".into(),
+            project_name: "new-mailer-app".into(),
+            project_path: "DEMO".into(),
+            source_label: "Fork 测试弹窗".into(),
+            is_incremental: false,
+            items: vec![
+                ApprovalProfileRequest {
+                    slot: "resend".into(),
+                    requested_profile_id: "__create__:resend".into(),
+                    category: fork_core::models::ProfileCategory::Custom,
+                    reason: Some("send-test.mjs 缺少发信凭证".into()),
+                    mappings: vec![
+                        fork_core::models::ProfileEnvMapping {
+                            env_var: "RESEND_API_KEY".into(),
+                            field_key: "api_key".into(),
+                            is_file: false,
+                        },
+                        fork_core::models::ProfileEnvMapping {
+                            env_var: "RESEND_FROM_EMAIL".into(),
+                            field_key: "from_email".into(),
+                            is_file: false,
+                        },
+                    ],
+                    mode: ApprovalItemMode::CreateNew,
+                    draft: Some(fork_core::models::DraftProfileSpec {
+                        suggested_slug: "resend-demo".into(),
+                        suggested_name: "Resend 邮件".into(),
+                        category: fork_core::models::ProfileCategory::Custom,
+                        high_sensitivity: false,
+                        fields: vec![
+                            fork_core::models::DraftFieldSpec {
+                                key: "api_key".into(),
+                                label: "API Key".into(),
+                                kind: fork_core::models::SecretFieldKind::Secret,
+                                default_value: None,
+                                masked_preview: None,
+                                source_file: None,
+                                source_var: None,
+                            },
+                            fork_core::models::DraftFieldSpec {
+                                key: "from_email".into(),
+                                label: "From Email".into(),
+                                kind: fork_core::models::SecretFieldKind::Text,
+                                default_value: Some("hello@demo.com".into()),
+                                masked_preview: None,
+                                source_file: None,
+                                source_var: None,
+                            },
+                        ],
+                        matched_existing_profile_id: None,
+                    }),
+                },
+                ApprovalProfileRequest {
+                    slot: "ga4".into(),
+                    requested_profile_id: "__create__:ga4".into(),
+                    category: fork_core::models::ProfileCategory::Google,
+                    reason: None,
+                    mappings: vec![fork_core::models::ProfileEnvMapping {
+                        env_var: "GOOGLE_APPLICATION_CREDENTIALS".into(),
+                        field_key: "service_account_json".into(),
+                        is_file: true,
+                    }],
+                    mode: ApprovalItemMode::CreateNew,
+                    draft: Some(fork_core::models::DraftProfileSpec {
+                        suggested_slug: "ga4-demo".into(),
+                        suggested_name: "GA4 分析".into(),
+                        category: fork_core::models::ProfileCategory::Google,
+                        high_sensitivity: false,
+                        fields: vec![fork_core::models::DraftFieldSpec {
+                            key: "service_account_json".into(),
+                            label: "Service Account JSON".into(),
+                            kind: fork_core::models::SecretFieldKind::File,
+                            default_value: None,
+                            masked_preview: None,
+                            source_file: None,
+                            source_var: None,
+                        }],
+                        matched_existing_profile_id: None,
+                    }),
+                },
+            ],
+            requested_at: now_iso(),
+            available_profiles: catalog,
+            biometric_enrolled: enrolled,
+            source_files: Vec::new(),
+            bind_project: true,
+            request_reason: Some("为发信与分析脚本新建凭证".into()),
+        },
+        _ => {
+            if catalog.is_empty() {
+                return Err("请先在凭证库添加至少 1 个凭证包".into());
+            }
+            let items: Vec<ApprovalProfileRequest> = catalog
+                .iter()
+                .take(3)
+                .map(|p| ApprovalProfileRequest {
+                    slot: p.slug.replace('-', "_"),
+                    requested_profile_id: p.id.clone(),
+                    category: p.category,
+                    reason: None,
+                    mappings: p
+                        .fields
+                        .iter()
+                        .map(|f| fork_core::models::ProfileEnvMapping {
+                            env_var: format!("{}_{}", p.slug.replace('-', "_"), f.key)
+                                .to_uppercase(),
+                            field_key: f.key.clone(),
+                            is_file: matches!(f.kind, fork_core::models::SecretFieldKind::File),
+                        })
+                        .collect(),
+                    mode: ApprovalItemMode::BindExisting,
+                    draft: None,
+                })
+                .collect();
+
+            ApprovalRequest {
+                id: new_id("req"),
+                scenario_key: "test".into(),
+                project_name: "demo-project".into(),
+                project_path: "DEMO".into(),
+                source_label: "Fork 测试弹窗".into(),
+                is_incremental: false,
+                items,
+                requested_at: now_iso(),
+                available_profiles: catalog,
+                biometric_enrolled: enrolled,
+                source_files: Vec::new(),
+                bind_project: true,
+                request_reason: Some("拉取订单与 GA4 数据".into()),
+            }
+        }
     };
     open_approval_window(&app, core.inner(), req, None, HashMap::new())
 }

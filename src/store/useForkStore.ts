@@ -332,13 +332,16 @@ export function useForkStore() {
     [skillClients, showToast],
   );
 
-  const triggerTestApproval = useCallback(async () => {
-    try {
-      await invokeTriggerTestApproval();
-    } catch (err) {
-      showToast("无法打开弹窗", String(err), "amber");
-    }
-  }, [showToast]);
+  const triggerTestApproval = useCallback(
+    async (scenario?: "bind" | "migrate" | "create") => {
+      try {
+        await invokeTriggerTestApproval(scenario);
+      } catch (err) {
+        showToast("无法打开弹窗", String(err), "amber");
+      }
+    },
+    [showToast],
+  );
 
   const checkForUpdates = useCallback(
     async (silent = false) => {

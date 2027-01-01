@@ -31,6 +31,7 @@ interface CloudSyncWizardModalProps {
   open: boolean;
   initialConfig: SyncConfig;
   localVaultId: string;
+  previewMode?: boolean;
   onClose: () => void;
   onTestConnection: (config: SyncConfig) => Promise<RemoteProbeResult>;
   onComplete: (config: SyncConfig) => Promise<void>;
@@ -46,6 +47,7 @@ export function CloudSyncWizardModal({
   open,
   initialConfig,
   localVaultId,
+  previewMode = false,
   onClose,
   onTestConnection,
   onComplete,
@@ -110,6 +112,10 @@ export function CloudSyncWizardModal({
       : !lf.vaultId?.trim();
 
   const handleFinish = async () => {
+    if (previewMode) {
+      onClose();
+      return;
+    }
     setError(null);
     setSaving(true);
     try {
@@ -162,7 +168,7 @@ export function CloudSyncWizardModal({
               <Button
                 type="button"
                 size="sm"
-                disabled={step === 1 && !canProceedConnect}
+                disabled={!previewMode && step === 1 && !canProceedConnect}
                 onClick={() => {
                   setError(null);
                   setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1));
@@ -179,7 +185,11 @@ export function CloudSyncWizardModal({
                 onClick={() => void handleFinish()}
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
-                {saving ? "正在保存并同步..." : "保存并立即同步"}
+                {previewMode
+                  ? "完成预览"
+                  : saving
+                    ? "正在保存并同步..."
+                    : "保存并立即同步"}
               </Button>
             )}
           </div>
@@ -187,6 +197,11 @@ export function CloudSyncWizardModal({
       }
     >
       <div className="space-y-5">
+        {previewMode && (
+          <div className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-1.5 text-center text-[11px] font-medium text-amber-800">
+            预览模式 · 不会保存或修改云同步配置
+          </div>
+        )}
         {/* Step pills */}
         <div className="flex items-center justify-center gap-2">
           {WIZARD_STEPS.map((s, idx) => {

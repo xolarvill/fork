@@ -21,6 +21,7 @@ Repository instructions for coding agents working in `d:\CODING\fork`.
 - **Pure Light Mode only**: never introduce dark mode themes or dark sidebars. Stick to the shadcn/ui Zinc-Light palette (`#FAFAFA` canvas, `#F5F5F7` sidebar, `#FFFFFF` cards, `#E4E4E7` borders, `#18181B` primary ink).
 - **Batch approvals over popup spam**: always keep vault unlock decoupled from project authorization, and batch multi-profile requests into a single popup.
 - **Zero-adaptation project model**: `fork.toml` contains zero plaintext secrets. Never make project code depend on a Fork SDK.
+- **Developer Mode previews**: whenever adding a new modal, wizard, onboarding step, or popup mode, proactively add a non-destructive 1-click preview trigger under **Settings → 开发者工具** (using `DEMO` / preview mode so it never mutates the real vault).
 
 ## Environment & Disk Discipline (Windows)
 
