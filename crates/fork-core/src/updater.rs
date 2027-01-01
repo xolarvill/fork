@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::error::ForkError;
 use crate::models::now_iso;
 
-pub const GITHUB_REPO: &str = "neational/fork";
-const ALLOWED_RELEASE_URL_PREFIX: &str = "https://github.com/neational/fork/";
+pub const GITHUB_REPO: &str = "xolarvill/fork";
+const ALLOWED_RELEASE_URL_PREFIX: &str = "https://github.com/xolarvill/fork/";
 const ALLOWED_DOWNLOAD_PREFIXES: &[&str] = &[
-    "https://github.com/neational/fork/",
+    "https://github.com/xolarvill/fork/",
     "https://objects.githubusercontent.com/",
     "https://release-assets.githubusercontent.com/",
 ];

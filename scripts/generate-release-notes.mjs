@@ -33,7 +33,7 @@ function runGit(args) {
 function detectRepo() {
   const url = runGit(["config", "--get", "remote.origin.url"]);
   const m = url.match(/github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/);
-  return m ? m[1] : "neational/fork";
+  return m ? m[1] : "xolarvill/fork";
 }
 
 function findPreviousTag(currentTag) {
