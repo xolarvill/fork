@@ -580,11 +580,20 @@ struct R2Backend {
 
 impl R2Backend {
     fn new(cfg: &R2Config, default_vault_id: &str) -> Result<Self, ForkError> {
-        let endpoint = cfg.endpoint.trim().trim_end_matches('/').to_string();
+        let bucket = cfg.bucket.trim().trim_matches('/').to_string();
+        if bucket.is_empty() {
+            return Err(ForkError::Manifest("Bucket 不能为空".into()));
+        }
+        let mut endpoint = cfg.endpoint.trim().trim_end_matches('/').to_string();
         if !endpoint.starts_with("https://") && !endpoint.starts_with("http://") {
             return Err(ForkError::Manifest(
                 "Endpoint 需以 https:// 开头".into(),
             ));
+        }
+        let bucket_suffix = format!("/{bucket}");
+        if endpoint.ends_with(&bucket_suffix) {
+            endpoint.truncate(endpoint.len() - bucket_suffix.len());
+            endpoint = endpoint.trim_end_matches('/').to_string();
         }
         let host = endpoint
             .split("://")
@@ -596,10 +605,6 @@ impl R2Backend {
             .to_string();
         if host.is_empty() {
             return Err(ForkError::Manifest("Endpoint host 无效".into()));
-        }
-        let bucket = cfg.bucket.trim().trim_matches('/').to_string();
-        if bucket.is_empty() {
-            return Err(ForkError::Manifest("Bucket 不能为空".into()));
         }
         if cfg.access_key_id.trim().is_empty() || cfg.secret_access_key.trim().is_empty() {
             return Err(ForkError::Manifest("Access Key / Secret Key 不能为空".into()));
@@ -1201,5 +1206,24 @@ mod tests {
         assert_eq!(sum.revision, 1);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn r2_endpoint_strips_duplicate_bucket_suffix() {
+        let cfg = R2Config {
+            endpoint: "https://acc.r2.cloudflarestorage.com/fork-vault/".into(),
+            bucket: "fork-vault".into(),
+            region: "auto".into(),
+            prefix: "vaults".into(),
+            vault_id: Some("v1".into()),
+            access_key_id: "AKIA_TEST".into(),
+            secret_access_key: "SECRET_TEST".into(),
+        };
+        let backend = R2Backend::new(&cfg, "default-id").unwrap();
+        assert_eq!(backend.canonical_path(), "/fork-vault/vaults/v1.v1.enc");
+        assert_eq!(
+            backend.object_url(),
+            "https://acc.r2.cloudflarestorage.com/fork-vault/vaults/v1.v1.enc"
+        );
     }
 }
