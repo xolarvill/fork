@@ -39,12 +39,14 @@ Never ask the user to paste API keys, tokens, or Google Service Account JSON fil
    fork request --manifest fork.toml --source "Agent"
    ```
    Fork merges all referenced profiles into a single approval popup. If the project is already authorized, this succeeds silently with zero popups.
+   - Commands that open a popup (`fork request`, `fork create`, `fork migrate apply`) block waiting for the user (and print `Waiting for Fork approval popup...` to stderr). Wait patiently for the user rather than killing the process.
+   - If a command fails with a connection error, run `fork status` to verify the Fork desktop daemon is running.
 
 4. **Run commands through Fork**
    ```bash
    fork run -- <command> [args...]
    ```
-   Fork injects env vars, mounts ephemeral credential files (deleted on exit), and redacts accidental secret output to `***`.
+   Accepts `-m/--manifest <path>` (defaults to `./fork.toml` in cwd). Fork injects env vars, mounts ephemeral credential files (deleted on exit), and redacts accidental `secret` field output (trimmed length >= 6 chars) to `***`. `text` fields are kept readable.
 
 5. **Escape hatch (only if a legacy tool cannot launch via `fork run`)**
    ```bash
@@ -61,12 +63,12 @@ When the user asks to migrate an existing project's `.env` or credential `.json`
    ```bash
    fork migrate scan --path . --json
    ```
-   Fork returns only variable names, masked previews, suggested profile groupings, and deduplication matches against the existing vault (SHA-256 fingerprint match).
+   Fork returns only variable names, masked previews, suggested profile groupings, and SHA-256 deduplication matches against the unlocked vault. (You do not need to run `fork catalog` first, though you can inspect existing slugs if customizing `--plan <plan.json>`.)
 3. **Import and bind in a single native popup:**
    ```bash
    fork migrate apply --path . --manifest fork.toml --source "Agent" --json
    ```
-   The user reviews reuse/import items in one Fork popup. Fork reads plaintext strictly inside the local Rust daemon, encrypts it into the vault, and writes `fork.toml`.
+   The user reviews reuse/import items in one Fork popup (and can switch any slot to reuse an existing profile). Fork reads plaintext strictly inside the local Rust daemon, encrypts it into the vault, writes `fork.toml`, and **binds the project immediately** (no extra `fork request` needed).
 4. **Verify via `fork run -- <cmd>`**.
 5. **Report untouched plaintext files (do NOT delete them yourself):**
    Fork never modifies or deletes original `.env` / `.json` files. Report the exact `sourceFilesUntouched` list back to the user with a clear recommendation (e.g., **Recommended: delete the migrated plaintext `.env` / `.json` files once verified, or move them out of the project**), and wait for the user's explicit instruction before deleting anything.
@@ -80,9 +82,13 @@ When a project needs a credential that does not exist in Fork yet:
    Write `fork.toml` referencing the needed slot/slug and run `fork request --manifest fork.toml --source "Agent"`. Missing profiles appear as inline creation cards inside the same batch approval popup (the user can also switch to an existing profile).
 3. **Option B — Pre-fill templates/labels with `fork create`:**
    ```bash
-   fork create --slug resend-main --template custom --field api_key:secret:"API Key" --env RESEND_API_KEY=api_key --manifest fork.toml --json
+   fork create --slug resend-main --name "Resend" --category custom --slot resend --field 'api_key:secret:API Key' --field 'from_email:text:From Email' --env RESEND_API_KEY=api_key --env RESEND_FROM_EMAIL=from_email --manifest fork.toml --json
    ```
-   Supports `--template` (`shopify`, `ga4`, `gsc`, `meta`, `openai`, `stripe`, `custom`), repeatable `--field`/`--env`/`--file`, or batch `--spec plan.json`. Updates `fork.toml` automatically once approved.
+   - Valid `--category` values: `shopify`, `google`, `meta`, `ai`, `ads`, `custom`.
+   - Valid `--template` presets: `shopify`, `ga4`, `gsc`, `meta`, `openai`, `stripe`, `custom`.
+   - `--field` format: `key[:text|secret|file[:label[:default]]]` (wrap in single quotes on PowerShell).
+   - Also supports `--project-name`, `--file ENV_VAR=field_key`, and batch `--spec plan.json` (or `--spec -` for stdin).
+   - Passing `--manifest fork.toml` **creates or updates `fork.toml` and binds the project immediately** — no extra `fork request` needed.
 4. **Run with `fork run -- <cmd>`** after approval.
 
 ## Cloud Sync Setup Assistance (Optional)
