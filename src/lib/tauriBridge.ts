@@ -5,6 +5,7 @@ import type {
   SecretProfile,
   SkillClient,
   TrayIconStyle,
+  UpdateInfo,
   VaultSettings,
   VaultStatus,
 } from "@/types/fork";
@@ -62,6 +63,12 @@ export const invokeToggleSkillInstall = (clientId: string, install: boolean) =>
   coreInvoke<SkillClient[]>("toggle_skill_install", { clientId, install });
 export const invokeTriggerTestApproval = () =>
   coreInvoke<void>("trigger_test_approval");
+export const invokeCheckForUpdates = () =>
+  coreInvoke<UpdateInfo>("check_for_updates");
+export const invokeDownloadUpdate = (url: string, fileName: string) =>
+  coreInvoke<string>("download_update", { url, fileName });
+export const invokeOpenReleaseUrl = (url: string) =>
+  coreInvoke<void>("open_release_url", { url });
 
 export async function invokeOpenApprovalPopup(
   request: ApprovalRequest,

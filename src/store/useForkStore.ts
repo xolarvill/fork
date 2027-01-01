@@ -2,14 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { INITIAL_SETTINGS } from "@/data/mockSeed";
 import {
   invokeChangePassphrase,
+  invokeCheckForUpdates,
   invokeCleanProjectEnv,
   invokeDeleteProfile,
+  invokeDownloadUpdate,
   invokeExportDiagnosticsLog,
   invokeExportProjectEnv,
   invokeGetSnapshot,
   invokeImportSampleProfiles,
   invokeInitializeVault,
   invokeLockVault,
+  invokeOpenReleaseUrl,
   invokeRevokeProject,
   invokeSaveSettings,
   invokeSetTrayIconStyle,
@@ -28,9 +31,13 @@ import type {
   ProjectBinding,
   SecretProfile,
   SkillClient,
+  UpdateInfo,
   VaultSettings,
   VaultStatus,
 } from "@/types/fork";
+
+const UPDATE_CHECK_STORAGE_KEY = "fork.update.lastCheck";
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export interface ToastMessage {
   id: string;
@@ -55,6 +62,9 @@ export function useForkStore() {
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [settings, setSettingsState] = useState<VaultSettings>(INITIAL_SETTINGS);
   const [skillClients, setSkillClients] = useState<SkillClient[]>([]);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
@@ -310,6 +320,75 @@ export function useForkStore() {
     }
   }, [showToast]);
 
+  const checkForUpdates = useCallback(
+    async (silent = false) => {
+      if (!isTauriRuntime()) return;
+      setCheckingUpdate(true);
+      try {
+        const info = await invokeCheckForUpdates();
+        setUpdateInfo(info);
+        try {
+          localStorage.setItem(UPDATE_CHECK_STORAGE_KEY, String(Date.now()));
+        } catch {
+          // ignore
+        }
+        if (!silent) {
+          if (info.hasUpdate) {
+            showToast(`发现新版本 v${info.latestVersion}`, "可在设置中下载更新", "emerald");
+          } else {
+            showToast("已是最新版本", `v${info.currentVersion}`, "neutral");
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast("检查更新失败", String(err), "rose");
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [showToast],
+  );
+
+  const downloadUpdate = useCallback(async () => {
+    if (!updateInfo?.assetUrl || !updateInfo?.assetName) return;
+    setDownloadingUpdate(true);
+    try {
+      const savedPath = await invokeDownloadUpdate(
+        updateInfo.assetUrl,
+        updateInfo.assetName,
+      );
+      showToast("已开始下载并打开安装包", savedPath, "emerald");
+    } catch (err) {
+      showToast("下载失败", String(err), "rose");
+    } finally {
+      setDownloadingUpdate(false);
+    }
+  }, [updateInfo, showToast]);
+
+  const openReleasePage = useCallback(async () => {
+    if (!updateInfo?.releaseUrl) return;
+    try {
+      await invokeOpenReleaseUrl(updateInfo.releaseUrl);
+    } catch (err) {
+      showToast("打开页面失败", String(err), "rose");
+    }
+  }, [updateInfo, showToast]);
+
+  // Zero-polling opportunistic update check on window open (at most once per 24h).
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let lastCheck = 0;
+    try {
+      lastCheck = Number(localStorage.getItem(UPDATE_CHECK_STORAGE_KEY) || "0");
+    } catch {
+      lastCheck = 0;
+    }
+    if (Date.now() - lastCheck >= UPDATE_CHECK_INTERVAL_MS) {
+      void checkForUpdates(true);
+    }
+  }, [checkForUpdates]);
+
   return {
     loading,
     status,
@@ -336,5 +415,11 @@ export function useForkStore() {
     saveSettings,
     toggleSkillInstall,
     triggerTestApproval,
+    updateInfo,
+    checkingUpdate,
+    downloadingUpdate,
+    checkForUpdates,
+    downloadUpdate,
+    openReleasePage,
   };
 }

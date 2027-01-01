@@ -175,6 +175,18 @@ export interface DesktopSnapshot {
 
 export type NavTab = "vault" | "projects" | "activity" | "settings";
 
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  assetName?: string;
+  assetUrl?: string;
+  releaseNotes: string;
+  publishedAt?: string;
+  checkedAt: string;
+}
+
 export interface MockScenario {
   key: string;
   label: string;

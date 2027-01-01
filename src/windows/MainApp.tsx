@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Activity,
+  ArrowUpCircle,
   Copy,
   FolderGit2,
   KeyRound,
@@ -275,7 +276,20 @@ export function MainApp() {
           })}
         </nav>
 
-        <div className="border-t border-zinc-200/80 px-2.5 py-2.5">
+        <div className="space-y-2 border-t border-zinc-200/80 px-2.5 py-2.5">
+          {store.updateInfo?.hasUpdate && (
+            <button
+              type="button"
+              onClick={() => setTab("settings")}
+              className="flex w-full items-center justify-between rounded-lg border border-sky-200/90 bg-sky-50/80 px-2.5 py-1.5 text-left text-sky-800 transition-colors hover:bg-sky-100/70 cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5 text-xs font-medium">
+                <ArrowUpCircle className="h-3.5 w-3.5 text-sky-600" />
+                发现新版 v{store.updateInfo.latestVersion}
+              </span>
+              <span className="text-[10px] text-sky-600">去更新</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void store.lockVault()}
@@ -335,9 +349,15 @@ export function MainApp() {
               appVersion={store.status.appVersion}
               biometricAvailable={store.status.biometricAvailable}
               biometricEnrolled={store.status.biometricEnrolled}
+              updateInfo={store.updateInfo}
+              checkingUpdate={store.checkingUpdate}
+              downloadingUpdate={store.downloadingUpdate}
               onChangeSettings={store.saveSettings}
               onToggleSkillInstall={store.toggleSkillInstall}
               onChangePassphrase={store.changePassphrase}
+              onCheckForUpdates={() => void store.checkForUpdates(false)}
+              onDownloadUpdate={() => void store.downloadUpdate()}
+              onOpenReleasePage={() => void store.openReleasePage()}
               onReplayOnboarding={() => setOnboardingPreview(true)}
               onExportLogs={() => void store.exportDiagnosticsLog()}
               onTestApproval={store.triggerTestApproval}

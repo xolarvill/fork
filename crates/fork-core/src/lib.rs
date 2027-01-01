@@ -7,6 +7,7 @@ pub mod os_auth;
 pub mod redactor;
 pub mod skills;
 pub mod store;
+pub mod updater;
 
 pub use crypto::VaultKey;
 pub use error::ForkError;

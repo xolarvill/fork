@@ -11,7 +11,7 @@ use fork_core::models::{
     ProjectBinding, ProjectProfileBinding, ProjectStatus, SecretProfile, SkillClient,
     VaultSettings, VaultStatus,
 };
-use fork_core::{default_data_dir, os_auth, skills, VaultKey, VaultStore};
+use fork_core::{default_data_dir, os_auth, skills, updater, VaultKey, VaultStore};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
@@ -1203,6 +1203,32 @@ fn show_main_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn check_for_updates() -> Result<updater::UpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::check_latest_release(&current).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("update check failed: {e}"))?
+}
+
+#[tauri::command]
+async fn download_update(url: String, file_name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::download_and_open_installer(&url, &file_name)
+            .map(|p| p.to_string_lossy().into_owned())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("update download failed: {e}"))?
+}
+
+#[tauri::command]
+fn open_release_url(url: String) -> Result<(), String> {
+    updater::open_release_url(&url).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let data_dir = default_data_dir();
@@ -1406,6 +1432,9 @@ pub fn run() {
             trigger_test_approval,
             set_tray_icon_style,
             show_main_window,
+            check_for_updates,
+            download_update,
+            open_release_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Fork application")
