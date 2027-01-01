@@ -18,6 +18,7 @@ const shouldTag = args.includes("--tag");
 const pkgPath = path.join(root, "package.json");
 const tauriPath = path.join(root, "src-tauri", "tauri.conf.json");
 const cargoPath = path.join(root, "Cargo.toml");
+const readmePath = path.join(root, "README.md");
 
 const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
 const current = pkg.version;
@@ -73,13 +74,26 @@ if (updatedCargo === cargoRaw && current !== next) {
 }
 fs.writeFileSync(cargoPath, updatedCargo, "utf8");
 
+// 4. README.md (static release badge)
+const readmeRaw = fs.readFileSync(readmePath, "utf8");
+const updatedReadme = readmeRaw.replace(
+  /(https:\/\/img\.shields\.io\/static\/v1\?label=release&message=v)[^&")]+(&color=)/,
+  `$1${next}$2`,
+);
+if (updatedReadme === readmeRaw && current !== next) {
+  console.error("Failed to update release badge version in README.md");
+  process.exit(1);
+}
+fs.writeFileSync(readmePath, updatedReadme, "utf8");
+
 console.log(`Updated version: ${current} -> ${next}`);
 console.log("  - package.json");
 console.log("  - src-tauri/tauri.conf.json");
 console.log("  - Cargo.toml ([workspace.package])");
+console.log("  - README.md (release badge)");
 
 if (shouldTag) {
-  execFileSync("git", ["add", "package.json", "src-tauri/tauri.conf.json", "Cargo.toml"], {
+  execFileSync("git", ["add", "package.json", "src-tauri/tauri.conf.json", "Cargo.toml", "README.md"], {
     cwd: root,
     stdio: "inherit",
   });
