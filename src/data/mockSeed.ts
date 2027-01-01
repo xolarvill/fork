@@ -405,13 +405,20 @@ export const MOCK_SCENARIOS: MockScenario[] = [
 
 export const SKILL_MD_PREVIEW = `---
 name: fork-secrets
-description: Request and run project credentials through the local Fork gateway without reading secret values.
+description: Wire project credentials through the local Fork gateway without reading secret values or asking the user to paste keys into chat.
 ---
 
-# Fork Skill (Zero-Exposure Workflow)
+# Fork Secret Gateway
 
 1. Run \`fork catalog --json\` to discover available profile slugs and field names (never values).
 2. Write a secret-free \`fork.toml\` in the project root mapping profile slots to standard env vars / files.
-3. Run \`fork request\` once — Fork merges all required profiles into a single user approval popup.
+3. Run \`fork request --manifest fork.toml --source "Agent"\` once — Fork merges all required profiles into a single user approval popup.
 4. Execute commands via \`fork run -- <cmd>\`. Keep project source code completely unaware of Fork.
-5. Never ask the user to paste API keys or JSON credentials into chat.`;
+5. Never ask the user to paste API keys, JSON credentials, R2 Secret Keys, or Fork Master Passphrases into chat.
+
+## Cloud Sync Setup Assistance (Optional)
+
+- Supported zero-knowledge backends (\`vaults/<vault_id>.v1.enc\`): Cloudflare R2 (ReadWrite / ReadOnly) or Local Sync Folder (iCloud / OneDrive / Dropbox).
+- For R2, help create a private bucket, guide the user to create a bucket-scoped API Token (\`Object Read & Write\` or \`Object Read\`), and enter credentials directly in Fork **设置 → 云同步 → 配置云同步**.
+- After syncing, optionally verify only encrypted \`.v1.enc\` ciphertext exists on R2.
+- For another machine or team member, share the \`Vault ID\` and use **已有云端金库？从云端恢复** on first launch.`;

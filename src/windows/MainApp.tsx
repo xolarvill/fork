@@ -364,7 +364,7 @@ export function MainApp() {
               onGetSyncConfig={store.getSyncConfig}
               onSaveSyncConfig={store.saveSyncConfig}
               onTestSyncConnection={store.testSyncConnection}
-              onSyncNow={() => void store.syncNow()}
+              onSyncNow={store.syncNow}
               onCheckForUpdates={() => void store.checkForUpdates(false)}
               onDownloadUpdate={() => void store.downloadUpdate()}
               onOpenReleasePage={() => void store.openReleasePage()}

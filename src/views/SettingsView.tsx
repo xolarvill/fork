@@ -11,10 +11,12 @@ import {
   KeyRound,
   RefreshCw,
   RotateCcw,
+  Settings2,
   Sparkles,
   Terminal,
   Wrench,
 } from "lucide-react";
+import { CloudSyncWizardModal } from "@/components/CloudSyncWizardModal";
 import {
   createEmptySyncConfig,
   normalizeSyncConfig,
@@ -24,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Card, Input, Select, Switch } from "@/components/ui/primitives";
+import { InfoHint } from "@/components/ui/tooltip";
 import { SKILL_MD_PREVIEW } from "@/data/mockSeed";
 import { isMacOS, isTauriRuntime } from "@/lib/tauriBridge";
 import { cn, formatRelativeTime } from "@/lib/utils";
@@ -60,7 +63,7 @@ interface SettingsViewProps {
   onGetSyncConfig: () => Promise<SyncConfig>;
   onSaveSyncConfig: (config: SyncConfig) => Promise<void>;
   onTestSyncConnection: (config: SyncConfig) => Promise<RemoteProbeResult>;
-  onSyncNow: () => void;
+  onSyncNow: () => Promise<void>;
   onCheckForUpdates: () => void;
   onDownloadUpdate: () => void;
   onOpenReleasePage: () => void;
@@ -148,6 +151,8 @@ export function SettingsView({
   );
   const [syncLoaded, setSyncLoaded] = useState(false);
   const [savingSync, setSavingSync] = useState(false);
+  const [syncWizardOpen, setSyncWizardOpen] = useState(false);
+  const [showManualSyncEdit, setShowManualSyncEdit] = useState(false);
   const [copiedVaultId, setCopiedVaultId] = useState(false);
   const mac = isMacOS();
 
@@ -169,10 +174,14 @@ export function SettingsView({
     };
   }, [onGetSyncConfig, syncLoaded]);
 
-  const handleSaveSync = async () => {
+  const handleSaveSync = async (next: SyncConfig = syncConfig) => {
     setSavingSync(true);
     try {
-      await onSaveSyncConfig(syncConfig);
+      await onSaveSyncConfig(next);
+      setSyncConfig(normalizeSyncConfig(next));
+      if (next.provider === "disabled") {
+        setShowManualSyncEdit(false);
+      }
     } finally {
       setSavingSync(false);
     }
@@ -423,86 +432,147 @@ export function SettingsView({
 
           {/* E2EE Cloud Sync */}
           <Card className="overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Cloud className="h-4 w-4 text-zinc-500" />
                 <h2 className="text-[13px] font-semibold text-zinc-900">
                   云同步
                 </h2>
+                <InfoHint text="端到端加密同步，仅上传密文 .v1.enc，支持多机与团队只读共享。" />
                 <Badge variant={syncStatus.configured ? "emerald" : "default"}>
                   {syncBadgeLabel}
                 </Badge>
-                {syncStatus.lastSyncedAt && (
+                {syncStatus.configured && syncStatus.lastSyncedAt && (
                   <span className="text-[11px] text-zinc-400">
                     rev {syncStatus.lastRevision} · {formatRelativeTime(syncStatus.lastSyncedAt)}
                   </span>
                 )}
               </div>
-              {syncStatus.configured && (
+              {syncStatus.configured ? (
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={syncing}
-                  onClick={onSyncNow}
+                  onClick={() => void onSyncNow()}
                 >
                   <RefreshCw className={cn("h-3 w-3", syncing && "animate-spin")} />
                   {syncing ? "同步中..." : "立即同步"}
                 </Button>
+              ) : (
+                <Button size="sm" onClick={() => setSyncWizardOpen(true)}>
+                  配置云同步
+                </Button>
               )}
             </div>
 
-            <div className="space-y-3.5 px-5 py-4">
-              {syncStatus.vaultId && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 text-xs">
-                  <span className="text-zinc-500">本机 Vault ID</span>
-                  <button
-                    type="button"
-                    onClick={() => void copyVaultId()}
-                    className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-700 hover:text-zinc-900 cursor-pointer"
-                  >
-                    {syncStatus.vaultId}
-                    {copiedVaultId ? (
-                      <Check className="h-3 w-3 text-emerald-600" />
-                    ) : (
-                      <Copy className="h-3 w-3 text-zinc-400" />
-                    )}
-                  </button>
-                </div>
-              )}
+            {syncStatus.configured && (
+              <div className="space-y-3 border-t border-zinc-100 px-5 py-3.5">
+                {syncStatus.vaultId && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 text-xs">
+                    <span className="flex items-center gap-1.5 text-zinc-500">
+                      <span>本机 Vault ID</span>
+                      <InfoHint text="唯一标识云端密文文件。第二台设备或团队成员填相同 ID 即可指向同一金库。" />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void copyVaultId()}
+                      className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-700 hover:text-zinc-900 cursor-pointer"
+                    >
+                      {syncStatus.vaultId}
+                      {copiedVaultId ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-zinc-400" />
+                      )}
+                    </button>
+                  </div>
+                )}
 
-              <SyncConfigForm
-                allowDisabled
-                value={syncConfig}
-                onChange={setSyncConfig}
-                onTestConnection={onTestSyncConnection}
-              />
-
-              {syncStatus.lastError && (
-                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
-                  {syncStatus.lastError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3">
-                <div className="flex items-center gap-2 text-xs text-zinc-700">
+                <div className="flex items-center justify-between gap-3 text-xs text-zinc-700">
+                  <span className="flex items-center gap-1.5">
+                    <span>变更与解锁时自动同步</span>
+                    <InfoHint text="解锁金库或新增/修改/删除凭证时自动同步，无后台定时轮询。" />
+                  </span>
                   <Switch
                     checked={syncConfig.autoSync}
-                    disabled={syncConfig.provider === "disabled"}
+                    disabled={savingSync}
                     onCheckedChange={(v) =>
-                      setSyncConfig({ ...syncConfig, autoSync: v })
+                      void handleSaveSync({ ...syncConfig, autoSync: v })
                     }
                   />
-                  <span>变更与解锁时自动同步</span>
                 </div>
-                <Button
-                  size="sm"
-                  disabled={savingSync}
-                  onClick={() => void handleSaveSync()}
-                >
-                  {savingSync ? "保存中..." : "保存配置"}
-                </Button>
+
+                {syncStatus.lastError && (
+                  <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
+                    {syncStatus.lastError}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSyncWizardOpen(true)}
+                    >
+                      <Settings2 className="h-3 w-3" />
+                      向导配置
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setShowManualSyncEdit((v) => !v)}
+                    >
+                      {showManualSyncEdit ? (
+                        <ChevronUp className="h-3 w-3" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3" />
+                      )}
+                      手动编辑
+                    </Button>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={savingSync}
+                    className="text-zinc-500 hover:bg-rose-50 hover:text-rose-600"
+                    onClick={() =>
+                      void handleSaveSync({ ...syncConfig, provider: "disabled" })
+                    }
+                  >
+                    关闭同步
+                  </Button>
+                </div>
+
+                {showManualSyncEdit && (
+                  <div className="space-y-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3.5">
+                    <SyncConfigForm
+                      allowDisabled
+                      compact
+                      value={syncConfig}
+                      onChange={setSyncConfig}
+                      onTestConnection={onTestSyncConnection}
+                    />
+                    <div className="flex items-center justify-end gap-2 border-t border-zinc-200/60 pt-2.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setShowManualSyncEdit(false)}
+                      >
+                        收起
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={savingSync}
+                        onClick={() => void handleSaveSync()}
+                      >
+                        {savingSync ? "保存中..." : "保存配置"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
           </Card>
 
           {/* Version & Developer Mode Toggle */}
@@ -635,6 +705,20 @@ export function SettingsView({
           )}
         </div>
       </div>
+
+      {/* On-demand Cloud Sync Setup Wizard */}
+      <CloudSyncWizardModal
+        open={syncWizardOpen}
+        initialConfig={syncConfig}
+        localVaultId={syncStatus.vaultId}
+        onClose={() => setSyncWizardOpen(false)}
+        onTestConnection={onTestSyncConnection}
+        onComplete={async (cfg) => {
+          await onSaveSyncConfig(cfg);
+          setSyncConfig(normalizeSyncConfig(cfg));
+          await onSyncNow();
+        }}
+      />
 
       {/* Change Master Passphrase Modal */}
       <Modal

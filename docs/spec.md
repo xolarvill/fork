@@ -224,7 +224,7 @@ Configurable auto-lock TTL options: **Lock on screen lock**, **4 hours**, **8 ho
   - Initial backends: **Cloudflare R2 / S3-compatible** (pure-Rust AWS SigV4 + `ETag` `If-Match`) and **Local Sync Folder** (iCloud Drive / OneDrive / Dropbox with atomic rename).
   - Supports **Read-Write** and **Read-Only** modes so small teams can share vaults via R2 Read-Only API tokens with zero backend servers.
   - Conflict-safe per-profile merge: tombstones prevent resurrection; concurrent divergent edits keep the newer version primary and preserve the older copy as `<slug>-conflict-YYYYMMDD`.
-  - Event-driven auto-sync on unlock and profile writes (zero background polling); Onboarding `cloud_sync` step and new-machine cloud restore enabled.
+  - Event-driven auto-sync on unlock and profile writes (zero background polling). First-time Onboarding stays a focused 2-step local flow (`vault_setup` → `first_profile`) with an optional **Restore from Cloud** link; Cloud Sync setup lives in an on-demand 3-step wizard under **Settings → 云同步** with hover tooltips and matching `SKILL.md` guidance.
 
 ### Stage 3 — Advanced Transport & Enterprise Gateway
 - Optional local HTTP proxy/tunnel mode for pure-HTTP APIs (so secrets never enter child process memory) with live request inspection in the tray.

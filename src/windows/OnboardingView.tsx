@@ -38,7 +38,7 @@ export interface OnboardingStepDef {
 
 export const DEFAULT_ONBOARDING_STEPS: OnboardingStepDef[] = [
   { id: "vault_setup", title: "创建金库", enabled: true },
-  { id: "cloud_sync", title: "云端同步", enabled: true },
+  { id: "cloud_sync", title: "云端同步", enabled: false },
   { id: "first_profile", title: "添加凭证", enabled: true },
 ];
 
