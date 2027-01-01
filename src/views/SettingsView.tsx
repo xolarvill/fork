@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Check,
   ChevronDown,
   ChevronUp,
+  Cloud,
+  Copy,
   Download,
   ExternalLink,
   Fingerprint,
@@ -13,16 +15,24 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
+import {
+  createEmptySyncConfig,
+  normalizeSyncConfig,
+  SyncConfigForm,
+} from "@/components/SyncConfigForm";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Card, Input, Select, Switch } from "@/components/ui/primitives";
 import { SKILL_MD_PREVIEW } from "@/data/mockSeed";
-import { isMacOS } from "@/lib/tauriBridge";
-import { cn } from "@/lib/utils";
+import { isMacOS, isTauriRuntime } from "@/lib/tauriBridge";
+import { cn, formatRelativeTime } from "@/lib/utils";
 import type {
   AutoLockPolicy,
+  RemoteProbeResult,
   SkillClient,
+  SyncConfig,
+  SyncStatusView,
   TrayIconStyle,
   UpdateInfo,
   VaultSettings,
@@ -36,6 +46,8 @@ interface SettingsViewProps {
   appVersion: string;
   biometricAvailable: boolean;
   biometricEnrolled: boolean;
+  syncStatus: SyncStatusView;
+  syncing: boolean;
   updateInfo: UpdateInfo | null;
   checkingUpdate: boolean;
   downloadingUpdate: boolean;
@@ -45,6 +57,10 @@ interface SettingsViewProps {
     currentPassphrase: string,
     newPassphrase: string,
   ) => Promise<void>;
+  onGetSyncConfig: () => Promise<SyncConfig>;
+  onSaveSyncConfig: (config: SyncConfig) => Promise<void>;
+  onTestSyncConnection: (config: SyncConfig) => Promise<RemoteProbeResult>;
+  onSyncNow: () => void;
   onCheckForUpdates: () => void;
   onDownloadUpdate: () => void;
   onOpenReleasePage: () => void;
@@ -101,12 +117,18 @@ export function SettingsView({
   appVersion,
   biometricAvailable,
   biometricEnrolled,
+  syncStatus,
+  syncing,
   updateInfo,
   checkingUpdate,
   downloadingUpdate,
   onChangeSettings,
   onToggleSkillInstall,
   onChangePassphrase,
+  onGetSyncConfig,
+  onSaveSyncConfig,
+  onTestSyncConnection,
+  onSyncNow,
   onCheckForUpdates,
   onDownloadUpdate,
   onOpenReleasePage,
@@ -121,7 +143,58 @@ export function SettingsView({
   const [confirmPw, setConfirmPw] = useState("");
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwBusy, setPwBusy] = useState(false);
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(
+    createEmptySyncConfig("disabled"),
+  );
+  const [syncLoaded, setSyncLoaded] = useState(false);
+  const [savingSync, setSavingSync] = useState(false);
+  const [copiedVaultId, setCopiedVaultId] = useState(false);
   const mac = isMacOS();
+
+  useEffect(() => {
+    if (!isTauriRuntime() || syncLoaded) return;
+    let disposed = false;
+    onGetSyncConfig()
+      .then((cfg) => {
+        if (!disposed) {
+          setSyncConfig(normalizeSyncConfig(cfg));
+          setSyncLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!disposed) setSyncLoaded(true);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [onGetSyncConfig, syncLoaded]);
+
+  const handleSaveSync = async () => {
+    setSavingSync(true);
+    try {
+      await onSaveSyncConfig(syncConfig);
+    } finally {
+      setSavingSync(false);
+    }
+  };
+
+  const copyVaultId = async () => {
+    if (!syncStatus.vaultId) return;
+    try {
+      await navigator.clipboard.writeText(syncStatus.vaultId);
+      setCopiedVaultId(true);
+      setTimeout(() => setCopiedVaultId(false), 1600);
+    } catch {
+      // ignore
+    }
+  };
+
+  const syncBadgeLabel =
+    !syncStatus.configured
+      ? "仅本地"
+      : syncStatus.provider === "cloudflare_r2"
+        ? `R2 · ${syncStatus.mode === "read_only" ? "只读" : "读写"}`
+        : `同步目录 · ${syncStatus.mode === "read_only" ? "只读" : "读写"}`;
 
   const closePwModal = () => {
     setPwModalOpen(false);
@@ -345,6 +418,90 @@ export function SettingsView({
                   {SKILL_MD_PREVIEW}
                 </pre>
               )}
+            </div>
+          </Card>
+
+          {/* E2EE Cloud Sync */}
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-5 py-3">
+              <div className="flex items-center gap-2">
+                <Cloud className="h-4 w-4 text-zinc-500" />
+                <h2 className="text-[13px] font-semibold text-zinc-900">
+                  云同步
+                </h2>
+                <Badge variant={syncStatus.configured ? "emerald" : "default"}>
+                  {syncBadgeLabel}
+                </Badge>
+                {syncStatus.lastSyncedAt && (
+                  <span className="text-[11px] text-zinc-400">
+                    rev {syncStatus.lastRevision} · {formatRelativeTime(syncStatus.lastSyncedAt)}
+                  </span>
+                )}
+              </div>
+              {syncStatus.configured && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={syncing}
+                  onClick={onSyncNow}
+                >
+                  <RefreshCw className={cn("h-3 w-3", syncing && "animate-spin")} />
+                  {syncing ? "同步中..." : "立即同步"}
+                </Button>
+              )}
+            </div>
+
+            <div className="space-y-3.5 px-5 py-4">
+              {syncStatus.vaultId && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 text-xs">
+                  <span className="text-zinc-500">本机 Vault ID</span>
+                  <button
+                    type="button"
+                    onClick={() => void copyVaultId()}
+                    className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-700 hover:text-zinc-900 cursor-pointer"
+                  >
+                    {syncStatus.vaultId}
+                    {copiedVaultId ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3 text-zinc-400" />
+                    )}
+                  </button>
+                </div>
+              )}
+
+              <SyncConfigForm
+                allowDisabled
+                value={syncConfig}
+                onChange={setSyncConfig}
+                onTestConnection={onTestSyncConnection}
+              />
+
+              {syncStatus.lastError && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
+                  {syncStatus.lastError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3">
+                <div className="flex items-center gap-2 text-xs text-zinc-700">
+                  <Switch
+                    checked={syncConfig.autoSync}
+                    disabled={syncConfig.provider === "disabled"}
+                    onCheckedChange={(v) =>
+                      setSyncConfig({ ...syncConfig, autoSync: v })
+                    }
+                  />
+                  <span>变更与解锁时自动同步</span>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={savingSync}
+                  onClick={() => void handleSaveSync()}
+                >
+                  {savingSync ? "保存中..." : "保存配置"}
+                </Button>
+              </div>
             </div>
           </Card>
 

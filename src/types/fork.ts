@@ -164,6 +164,63 @@ export interface VaultStatus {
   appVersion: string;
 }
 
+export type SyncProviderKind = "disabled" | "cloudflare_r2" | "local_folder";
+export type SyncAccessMode = "read_write" | "read_only";
+
+export interface R2Config {
+  endpoint: string;
+  bucket: string;
+  region: string;
+  prefix: string;
+  vaultId?: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+}
+
+export interface LocalFolderConfig {
+  folderPath: string;
+  vaultId?: string;
+}
+
+export interface SyncConfig {
+  provider: SyncProviderKind;
+  mode: SyncAccessMode;
+  autoSync: boolean;
+  r2?: R2Config;
+  localFolder?: LocalFolderConfig;
+}
+
+export interface SyncStatusView {
+  configured: boolean;
+  provider: SyncProviderKind;
+  mode: SyncAccessMode;
+  vaultId: string;
+  autoSync: boolean;
+  lastSyncedAt?: string;
+  lastRevision: number;
+  lastError?: string;
+  pendingPush: boolean;
+}
+
+export interface RemoteProbeResult {
+  reachable: boolean;
+  remoteExists: boolean;
+  remoteVaultId?: string;
+  remoteRevision?: number;
+  message: string;
+}
+
+export interface SyncSummary {
+  pushed: boolean;
+  pulled: boolean;
+  added: number;
+  updated: number;
+  deleted: number;
+  conflicts: number;
+  revision: number;
+  syncedAt: string;
+}
+
 export interface DesktopSnapshot {
   status: VaultStatus;
   profiles: SecretProfile[];
@@ -171,6 +228,7 @@ export interface DesktopSnapshot {
   activities: ActivityEntry[];
   settings: VaultSettings;
   skillClients: SkillClient[];
+  syncStatus: SyncStatusView;
 }
 
 export type NavTab = "vault" | "projects" | "activity" | "settings";

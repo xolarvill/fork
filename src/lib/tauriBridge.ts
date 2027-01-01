@@ -2,8 +2,11 @@ import type {
   ApprovalRequest,
   ApprovalResolution,
   DesktopSnapshot,
+  RemoteProbeResult,
   SecretProfile,
   SkillClient,
+  SyncConfig,
+  SyncSummary,
   TrayIconStyle,
   UpdateInfo,
   VaultSettings,
@@ -69,6 +72,22 @@ export const invokeDownloadUpdate = (url: string, fileName: string) =>
   coreInvoke<string>("download_update", { url, fileName });
 export const invokeOpenReleaseUrl = (url: string) =>
   coreInvoke<void>("open_release_url", { url });
+export const invokeGetSyncConfig = () => coreInvoke<SyncConfig>("get_sync_config");
+export const invokeSaveSyncConfig = (config: SyncConfig) =>
+  coreInvoke<DesktopSnapshot>("save_sync_config", { config });
+export const invokeTestSyncConnection = (config: SyncConfig) =>
+  coreInvoke<RemoteProbeResult>("test_sync_connection", { config });
+export const invokeSyncNow = () => coreInvoke<SyncSummary>("sync_now");
+export const invokeRestoreVaultFromCloud = (
+  config: SyncConfig,
+  passphrase: string,
+  enableBiometric: boolean,
+) =>
+  coreInvoke<DesktopSnapshot>("restore_vault_from_cloud", {
+    config,
+    passphrase,
+    enableBiometric,
+  });
 
 export async function invokeOpenApprovalPopup(
   request: ApprovalRequest,

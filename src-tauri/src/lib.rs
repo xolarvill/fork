@@ -11,7 +11,7 @@ use fork_core::models::{
     ProjectBinding, ProjectProfileBinding, ProjectStatus, SecretProfile, SkillClient,
     VaultSettings, VaultStatus,
 };
-use fork_core::{default_data_dir, os_auth, skills, updater, VaultKey, VaultStore};
+use fork_core::{default_data_dir, os_auth, skills, sync, updater, VaultKey, VaultStore};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
@@ -33,6 +33,7 @@ pub struct DaemonCore {
     pub pending_approval: Mutex<Option<PendingApprovalSlot>>,
     pub last_window_close_to_tray: Mutex<Option<Instant>>,
     pub quitting: AtomicBool,
+    pub syncing: AtomicBool,
     pub toggle_lock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub tray_icon_style: Mutex<String>,
     pub ipc_endpoint: String,
@@ -87,6 +88,11 @@ impl DaemonCore {
         let activities = store.list_activities(200).map_err(|e| e.to_string())?;
         let settings = store.get_settings().map_err(|e| e.to_string())?;
         let skill_clients = skills::list_skill_clients();
+        let default_vault_id = store.get_or_create_vault_id().unwrap_or_default();
+        let sync_status = store
+            .load_sync_runtime_state()
+            .unwrap_or_default()
+            .to_status_view(&default_vault_id);
 
         Ok(DesktopSnapshot {
             status,
@@ -95,8 +101,68 @@ impl DaemonCore {
             activities,
             settings,
             skill_clients,
+            sync_status,
         })
     }
+}
+
+fn spawn_auto_sync_if_enabled(app: AppHandle, core: Arc<DaemonCore>) {
+    let Some(vmk) = core.current_vmk() else {
+        return;
+    };
+    let config = {
+        let Ok(store) = core.store.lock() else {
+            return;
+        };
+        store.load_sync_config(&vmk).unwrap_or_default()
+    };
+    if config.provider == sync::SyncProviderKind::Disabled || !config.auto_sync {
+        return;
+    }
+    if core
+        .syncing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    std::thread::Builder::new()
+        .name("fork-auto-sync".into())
+        .spawn(move || {
+            let result = {
+                if let Ok(store) = core.store.lock() {
+                    sync::sync_vault(&store, &vmk, &config)
+                } else {
+                    Err(fork_core::ForkError::Db("store mutex poisoned".into()))
+                }
+            };
+            if let Ok(summary) = result {
+                if summary.added > 0 || summary.updated > 0 || summary.deleted > 0 || summary.conflicts > 0 {
+                    if let Ok(store) = core.store.lock() {
+                        let _ = store.append_activity(&ActivityEntry {
+                            id: new_id("act"),
+                            timestamp: summary.synced_at.clone(),
+                            kind: ActivityType::Vault,
+                            project_name: None,
+                            profile_slugs: Vec::new(),
+                            summary: format!(
+                                "自动同步 rev {}（+{} / ~{} / -{} / 冲突 {}）",
+                                summary.revision,
+                                summary.added,
+                                summary.updated,
+                                summary.deleted,
+                                summary.conflicts
+                            ),
+                            redaction_count: None,
+                        });
+                    }
+                }
+            }
+            core.syncing.store(false, Ordering::SeqCst);
+            emit_state_changed(&app);
+        })
+        .ok();
 }
 
 fn lock_menu_label(locked: bool) -> &'static str {
@@ -796,6 +862,7 @@ fn unlock_with_passphrase(
     }
     core.touch();
     set_locked_internal(&app, core.inner(), false);
+    spawn_auto_sync_if_enabled(app.clone(), core.inner().clone());
     core.snapshot()
 }
 
@@ -830,6 +897,7 @@ async fn unlock_with_biometric(
     }
     core.touch();
     set_locked_internal(&app, core.inner(), false);
+    spawn_auto_sync_if_enabled(app.clone(), core.inner().clone());
     core.snapshot()
 }
 
@@ -913,6 +981,7 @@ fn upsert_profile(
     }
     core.touch();
     emit_state_changed(&app);
+    spawn_auto_sync_if_enabled(app.clone(), core.inner().clone());
     core.snapshot()
 }
 
@@ -940,6 +1009,7 @@ fn delete_profile(
         }
     }
     emit_state_changed(&app);
+    spawn_auto_sync_if_enabled(app.clone(), core.inner().clone());
     core.snapshot()
 }
 
@@ -1229,6 +1299,182 @@ fn open_release_url(url: String) -> Result<(), String> {
     updater::open_release_url(&url).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn get_sync_config(core: State<'_, Arc<DaemonCore>>) -> Result<sync::SyncConfig, String> {
+    let vmk = core
+        .current_vmk()
+        .ok_or_else(|| "金库已锁定，请先解锁".to_string())?;
+    let store = core.store.lock().map_err(|e| e.to_string())?;
+    store.load_sync_config(&vmk).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_sync_config(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    config: sync::SyncConfig,
+) -> Result<DesktopSnapshot, String> {
+    let vmk = core
+        .current_vmk()
+        .ok_or_else(|| "金库已锁定，请先解锁".to_string())?;
+    {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        store.save_sync_config(&vmk, &config).map_err(|e| e.to_string())?;
+        let mut runtime = store.load_sync_runtime_state().unwrap_or_default();
+        runtime.provider = config.provider;
+        runtime.mode = config.mode;
+        runtime.auto_sync = config.auto_sync;
+        let default_vid = store.get_or_create_vault_id().unwrap_or_default();
+        let override_vid = match config.provider {
+            sync::SyncProviderKind::CloudflareR2 => config
+                .r2
+                .as_ref()
+                .and_then(|c| c.vault_id.clone())
+                .filter(|s| !s.trim().is_empty()),
+            sync::SyncProviderKind::LocalFolder => config
+                .local_folder
+                .as_ref()
+                .and_then(|c| c.vault_id.clone())
+                .filter(|s| !s.trim().is_empty()),
+            sync::SyncProviderKind::Disabled => None,
+        };
+        runtime.vault_id = override_vid.unwrap_or(default_vid);
+        runtime.last_error = None;
+        let _ = store.save_sync_runtime_state(&runtime);
+    }
+    emit_state_changed(&app);
+    core.snapshot()
+}
+
+#[tauri::command]
+async fn test_sync_connection(
+    core: State<'_, Arc<DaemonCore>>,
+    config: sync::SyncConfig,
+) -> Result<sync::RemoteProbeResult, String> {
+    let default_vid = {
+        let store = core.store.lock().map_err(|e| e.to_string())?;
+        store.get_or_create_vault_id().unwrap_or_default()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        sync::probe_remote(&config, &default_vid).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("probe failed: {e}"))?
+}
+
+#[tauri::command]
+async fn sync_now(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+) -> Result<sync::SyncSummary, String> {
+    let vmk = core
+        .current_vmk()
+        .ok_or_else(|| "金库已锁定，请先解锁".to_string())?;
+    let core_arc = core.inner().clone();
+    if core_arc
+        .syncing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("正在同步中，请稍候".into());
+    }
+
+    let app_clone = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let out = (|| -> Result<sync::SyncSummary, String> {
+            let config = {
+                let store = core_arc.store.lock().map_err(|e| e.to_string())?;
+                store.load_sync_config(&vmk).map_err(|e| e.to_string())?
+            };
+            let store = core_arc.store.lock().map_err(|e| e.to_string())?;
+            let summary = sync::sync_vault(&store, &vmk, &config).map_err(|e| e.to_string())?;
+            if summary.pushed
+                || summary.added > 0
+                || summary.updated > 0
+                || summary.deleted > 0
+                || summary.conflicts > 0
+            {
+                let _ = store.append_activity(&ActivityEntry {
+                    id: new_id("act"),
+                    timestamp: summary.synced_at.clone(),
+                    kind: ActivityType::Vault,
+                    project_name: None,
+                    profile_slugs: Vec::new(),
+                    summary: format!(
+                        "同步完成 rev {}（+{} / ~{} / -{} / 冲突 {}）",
+                        summary.revision,
+                        summary.added,
+                        summary.updated,
+                        summary.deleted,
+                        summary.conflicts
+                    ),
+                    redaction_count: None,
+                });
+            }
+            Ok(summary)
+        })();
+        core_arc.syncing.store(false, Ordering::SeqCst);
+        emit_state_changed(&app_clone);
+        out
+    })
+    .await
+    .map_err(|e| format!("sync task failed: {e}"))??;
+
+    Ok(res)
+}
+
+#[tauri::command]
+async fn restore_vault_from_cloud(
+    app: AppHandle,
+    core: State<'_, Arc<DaemonCore>>,
+    config: sync::SyncConfig,
+    passphrase: String,
+    enable_biometric: bool,
+) -> Result<DesktopSnapshot, String> {
+    let core_arc = core.inner().clone();
+    let vmk = tauri::async_runtime::spawn_blocking(move || -> Result<VaultKey, String> {
+        let store = core_arc.store.lock().map_err(|e| e.to_string())?;
+        let (key, summary) =
+            sync::restore_from_remote(&store, &config, &passphrase).map_err(|e| match e {
+                fork_core::ForkError::InvalidPassphrase => "主密码不正确".to_string(),
+                other => other.to_string(),
+            })?;
+        let mut effective_bio = enable_biometric && os_auth::biometric_available();
+        if effective_bio {
+            if let Ok(sealed) = os_auth::os_protect_bytes(key.as_bytes()) {
+                if store.save_os_wrapped_vmk(&sealed).is_err() {
+                    effective_bio = false;
+                }
+            } else {
+                effective_bio = false;
+            }
+        }
+        let mut settings = store.get_settings().unwrap_or_default();
+        settings.biometric_enabled = effective_bio;
+        let _ = store.save_settings(&settings);
+        let _ = store.append_activity(&ActivityEntry {
+            id: new_id("act"),
+            timestamp: now_iso(),
+            kind: ActivityType::Vault,
+            project_name: None,
+            profile_slugs: Vec::new(),
+            summary: format!("从云端恢复金库（rev {}，{} 个凭证包）", summary.revision, summary.added),
+            redaction_count: None,
+        });
+        Ok(key)
+    })
+    .await
+    .map_err(|e| format!("restore task failed: {e}"))??;
+
+    {
+        let mut guard = core.vmk.lock().map_err(|e| e.to_string())?;
+        *guard = Some(vmk);
+    }
+    core.touch();
+    set_locked_internal(&app, core.inner(), false);
+    core.snapshot()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let data_dir = default_data_dir();
@@ -1250,6 +1496,7 @@ pub fn run() {
         pending_approval: Mutex::new(None),
         last_window_close_to_tray: Mutex::new(None),
         quitting: AtomicBool::new(false),
+        syncing: AtomicBool::new(false),
         toggle_lock_item: Mutex::new(None),
         tray_icon_style: Mutex::new(initial_tray_style.clone()),
         ipc_endpoint: endpoint,
@@ -1435,6 +1682,11 @@ pub fn run() {
             check_for_updates,
             download_update,
             open_release_url,
+            get_sync_config,
+            save_sync_config,
+            test_sync_connection,
+            sync_now,
+            restore_vault_from_cloud,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Fork application")

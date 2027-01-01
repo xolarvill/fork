@@ -161,6 +161,10 @@ export function MainApp() {
           previewMode={onboardingPreview}
           onExitPreview={() => setOnboardingPreview(false)}
           onInitialize={store.initializeVault}
+          onSaveSyncConfig={store.saveSyncConfig}
+          onSyncNow={store.syncNow}
+          onTestSyncConnection={store.testSyncConnection}
+          onRestoreFromCloud={store.restoreVaultFromCloud}
           onCreateFirstProfile={async (profile) => {
             await store.upsertProfile(profile, true);
           }}
@@ -349,12 +353,18 @@ export function MainApp() {
               appVersion={store.status.appVersion}
               biometricAvailable={store.status.biometricAvailable}
               biometricEnrolled={store.status.biometricEnrolled}
+              syncStatus={store.syncStatus}
+              syncing={store.syncing}
               updateInfo={store.updateInfo}
               checkingUpdate={store.checkingUpdate}
               downloadingUpdate={store.downloadingUpdate}
               onChangeSettings={store.saveSettings}
               onToggleSkillInstall={store.toggleSkillInstall}
               onChangePassphrase={store.changePassphrase}
+              onGetSyncConfig={store.getSyncConfig}
+              onSaveSyncConfig={store.saveSyncConfig}
+              onTestSyncConnection={store.testSyncConnection}
+              onSyncNow={() => void store.syncNow()}
               onCheckForUpdates={() => void store.checkForUpdates(false)}
               onDownloadUpdate={() => void store.downloadUpdate()}
               onOpenReleasePage={() => void store.openReleasePage()}

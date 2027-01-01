@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  ArrowLeft,
   ArrowRight,
   Cloud,
   Fingerprint,
@@ -7,6 +8,10 @@ import {
   Upload,
 } from "lucide-react";
 import { ForkLogo } from "@/components/ForkLogo";
+import {
+  createEmptySyncConfig,
+  SyncConfigForm,
+} from "@/components/SyncConfigForm";
 import { Button } from "@/components/ui/button";
 import { Card, Input, Switch } from "@/components/ui/primitives";
 import {
@@ -15,7 +20,13 @@ import {
 } from "@/data/profileTemplates";
 import { isMacOS } from "@/lib/tauriBridge";
 import { cn, slugify } from "@/lib/utils";
-import type { ProfileCategory, SecretField, SecretProfile } from "@/types/fork";
+import type {
+  ProfileCategory,
+  RemoteProbeResult,
+  SecretField,
+  SecretProfile,
+  SyncConfig,
+} from "@/types/fork";
 
 export type OnboardingStepId = "vault_setup" | "cloud_sync" | "first_profile";
 
@@ -25,14 +36,9 @@ export interface OnboardingStepDef {
   enabled: boolean;
 }
 
-/**
- * Extensible onboarding step registry.
- * Flip `cloud_sync.enabled` to `true` in Stage 2 when E2EE cloud sync lands —
- * the step indicator and navigation adapt automatically.
- */
 export const DEFAULT_ONBOARDING_STEPS: OnboardingStepDef[] = [
   { id: "vault_setup", title: "创建金库", enabled: true },
-  { id: "cloud_sync", title: "云端同步", enabled: false },
+  { id: "cloud_sync", title: "云端同步", enabled: true },
   { id: "first_profile", title: "添加凭证", enabled: true },
 ];
 
@@ -43,6 +49,14 @@ interface OnboardingViewProps {
   previewMode?: boolean;
   onExitPreview?: () => void;
   onInitialize: (passphrase: string, enableBiometric: boolean) => Promise<void>;
+  onSaveSyncConfig: (config: SyncConfig) => Promise<void>;
+  onSyncNow: () => Promise<void>;
+  onTestSyncConnection: (config: SyncConfig) => Promise<RemoteProbeResult>;
+  onRestoreFromCloud: (
+    config: SyncConfig,
+    passphrase: string,
+    enableBiometric: boolean,
+  ) => Promise<void>;
   onCreateFirstProfile: (profile: SecretProfile) => Promise<void>;
   onImportSamples: () => Promise<void>;
   onComplete: () => void;
@@ -55,17 +69,15 @@ export function OnboardingView({
   previewMode = false,
   onExitPreview,
   onInitialize,
+  onSaveSyncConfig,
+  onSyncNow,
+  onTestSyncConnection,
+  onRestoreFromCloud,
   onCreateFirstProfile,
   onImportSamples,
   onComplete,
 }: OnboardingViewProps) {
-  const [previewCloudStep, setPreviewCloudStep] = useState(false);
-  const resolvedSteps = previewMode
-    ? steps.map((s) =>
-        s.id === "cloud_sync" ? { ...s, enabled: previewCloudStep } : s,
-      )
-    : steps;
-  const activeSteps = resolvedSteps.filter((s) => s.enabled);
+  const activeSteps = steps.filter((s) => s.enabled);
   const initialIndex = previewMode
     ? 0
     : vaultInitialized
@@ -75,7 +87,9 @@ export function OnboardingView({
         )
       : 0;
   const [stepIndex, setStepIndex] = useState(initialIndex);
-  const currentStep = activeSteps[Math.min(stepIndex, activeSteps.length - 1)] ?? activeSteps[0];
+  const [restoringMode, setRestoringMode] = useState(false);
+  const currentStep =
+    activeSteps[Math.min(stepIndex, activeSteps.length - 1)] ?? activeSteps[0];
 
   const goNext = () => {
     if (stepIndex + 1 < activeSteps.length) {
@@ -88,39 +102,30 @@ export function OnboardingView({
   return (
     <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[#FAFAFA] px-6 py-8">
       {previewMode && (
-        <div className="mb-3 flex w-full max-w-[520px] flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-800">
+        <div className="mb-3 flex w-full max-w-[540px] items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-800">
           <span className="font-medium">预览模式 · 不会修改真实金库</span>
-          <div className="flex items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-amber-800">
-              <Switch
-                checked={previewCloudStep}
-                onCheckedChange={(v) => {
-                  setPreviewCloudStep(v);
-                  setStepIndex(0);
-                }}
-              />
-              显示预留云同步页
-            </label>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-6 border-amber-200 bg-white px-2 text-[11px] text-amber-900 hover:bg-amber-50"
-              onClick={onExitPreview ?? onComplete}
-            >
-              退出预览
-            </Button>
-          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-6 border-amber-200 bg-white px-2 text-[11px] text-amber-900 hover:bg-amber-50"
+            onClick={onExitPreview ?? onComplete}
+          >
+            退出预览
+          </Button>
         </div>
       )}
 
       <Card
         className={cn(
           "w-full p-7 shadow-[0_6px_28px_rgba(0,0,0,0.04)]",
-          currentStep.id === "first_profile" ? "max-w-[520px]" : "max-w-[400px]",
+          restoringMode ||
+            currentStep.id === "first_profile" ||
+            currentStep.id === "cloud_sync"
+            ? "max-w-[540px]"
+            : "max-w-[400px]",
         )}
       >
-        {/* Adaptive Step Indicator */}
-        {activeSteps.length > 1 && (
+        {!restoringMode && activeSteps.length > 1 && (
           <div className="mb-5 flex items-center justify-center gap-2">
             {activeSteps.map((s, idx) => {
               const isCurrent = idx === stepIndex;
@@ -149,36 +154,65 @@ export function OnboardingView({
           </div>
         )}
 
-        {currentStep.id === "vault_setup" && (
-          <VaultSetupStep
+        {restoringMode ? (
+          <CloudRestoreStep
             biometricAvailable={biometricAvailable}
             previewMode={previewMode}
-            onInitialize={onInitialize}
-            onDone={goNext}
-          />
-        )}
-
-        {currentStep.id === "cloud_sync" && (
-          <CloudSyncStep onSkip={goNext} onContinue={goNext} />
-        )}
-
-        {currentStep.id === "first_profile" && (
-          <FirstProfileStep
-            previewMode={previewMode}
-            onCreate={async (profile) => {
+            onTestConnection={onTestSyncConnection}
+            onBack={() => setRestoringMode(false)}
+            onRestore={async (cfg, pw, bio) => {
               if (!previewMode) {
-                await onCreateFirstProfile(profile);
+                await onRestoreFromCloud(cfg, pw, bio);
               }
-              goNext();
+              onComplete();
             }}
-            onImportSamples={async () => {
-              if (!previewMode) {
-                await onImportSamples();
-              }
-              goNext();
-            }}
-            onSkip={goNext}
           />
+        ) : (
+          <>
+            {currentStep.id === "vault_setup" && (
+              <VaultSetupStep
+                biometricAvailable={biometricAvailable}
+                previewMode={previewMode}
+                onInitialize={onInitialize}
+                onOpenRestore={() => setRestoringMode(true)}
+                onDone={goNext}
+              />
+            )}
+
+            {currentStep.id === "cloud_sync" && (
+              <CloudSyncStep
+                previewMode={previewMode}
+                onTestConnection={onTestSyncConnection}
+                onSaveAndSync={async (cfg) => {
+                  if (!previewMode) {
+                    await onSaveSyncConfig(cfg);
+                    await onSyncNow();
+                  }
+                  goNext();
+                }}
+                onSkip={goNext}
+              />
+            )}
+
+            {currentStep.id === "first_profile" && (
+              <FirstProfileStep
+                previewMode={previewMode}
+                onCreate={async (profile) => {
+                  if (!previewMode) {
+                    await onCreateFirstProfile(profile);
+                  }
+                  goNext();
+                }}
+                onImportSamples={async () => {
+                  if (!previewMode) {
+                    await onImportSamples();
+                  }
+                  goNext();
+                }}
+                onSkip={goNext}
+              />
+            )}
+          </>
         )}
       </Card>
     </div>
@@ -189,11 +223,13 @@ function VaultSetupStep({
   biometricAvailable,
   previewMode = false,
   onInitialize,
+  onOpenRestore,
   onDone,
 }: {
   biometricAvailable: boolean;
   previewMode?: boolean;
   onInitialize: (passphrase: string, enableBiometric: boolean) => Promise<void>;
+  onOpenRestore: () => void;
   onDone: () => void;
 }) {
   const [passphrase, setPassphrase] = useState("");
@@ -237,9 +273,8 @@ function VaultSetupStep({
           创建本地金库
         </h1>
         <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
-          {biometricAvailable
-            ? `主密码用于加密金库与跨机恢复，日常可用 ${mac ? "Touch ID" : "Windows Hello"} 解锁。`
-            : "主密码用于加密金库与跨机恢复，请妥善保管。"}
+          主密码用于加密金库与跨机恢复
+          {biometricAvailable ? `，日常可用 ${mac ? "Touch ID" : "Windows Hello"} 解锁` : ""}。
         </p>
       </div>
 
@@ -293,35 +328,195 @@ function VaultSetupStep({
           {submitting ? "正在初始化..." : "下一步"}
           {!submitting && <ArrowRight className="h-3.5 w-3.5" />}
         </Button>
+
+        <div className="pt-1 text-center">
+          <button
+            type="button"
+            onClick={onOpenRestore}
+            className="text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900 cursor-pointer"
+          >
+            已有云端金库？从云端恢复
+          </button>
+        </div>
       </form>
     </>
   );
 }
 
-/** Reserved slot for Stage 2 E2EE Cloud Sync onboarding page. */
-function CloudSyncStep({
-  onSkip,
-  onContinue,
+function CloudRestoreStep({
+  biometricAvailable,
+  previewMode,
+  onTestConnection,
+  onBack,
+  onRestore,
 }: {
-  onSkip: () => void;
-  onContinue: () => void;
+  biometricAvailable: boolean;
+  previewMode: boolean;
+  onTestConnection: (config: SyncConfig) => Promise<RemoteProbeResult>;
+  onBack: () => void;
+  onRestore: (
+    config: SyncConfig,
+    passphrase: string,
+    enableBiometric: boolean,
+  ) => Promise<void>;
 }) {
+  const [config, setConfig] = useState<SyncConfig>(
+    createEmptySyncConfig("cloudflare_r2"),
+  );
+  const [passphrase, setPassphrase] = useState("");
+  const [enableBiometric, setEnableBiometric] = useState(biometricAvailable);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mac = isMacOS();
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!previewMode && !passphrase) {
+      setError("请输入原金库主密码");
+      return;
+    }
+    setBusy(true);
+    try {
+      await onRestore(config, passphrase, biometricAvailable && enableBiometric);
+    } catch (err) {
+      setError(String(err));
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="text-center">
-      <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-600">
-        <Cloud className="h-5 w-5" />
+    <form onSubmit={(e) => void submit(e)} className="space-y-4">
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onBack}
+          className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </button>
+        <div>
+          <h1 className="text-[17px] font-semibold tracking-tight text-zinc-900">
+            从云端恢复金库
+          </h1>
+        </div>
       </div>
-      <h1 className="mt-4 text-[18px] font-semibold tracking-tight text-zinc-900">
-        云端加密同步
-      </h1>
-      <p className="mt-1.5 text-xs text-zinc-500">
-        端到端加密备份与多机配对（即将上线）
-      </p>
-      <div className="mt-6 flex items-center justify-between gap-2">
-        <Button variant="ghost" onClick={onSkip}>
-          稍后设置
+
+      <SyncConfigForm
+        compact
+        value={config}
+        onChange={setConfig}
+        onTestConnection={onTestConnection}
+      />
+
+      <div className="border-t border-zinc-100 pt-3 space-y-2.5">
+        <div>
+          <label className="mb-1 block text-xs font-medium text-zinc-600">
+            原金库主密码
+          </label>
+          <Input
+            type="password"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            placeholder="用于解密远端 E2EE 金库"
+          />
+        </div>
+        {biometricAvailable && (
+          <div className="flex items-center justify-between rounded-lg border border-zinc-200/90 bg-zinc-50/70 px-3 py-2">
+            <span className="flex items-center gap-2 text-xs font-medium text-zinc-700">
+              <Fingerprint className="h-4 w-4 text-zinc-500" />
+              绑定 {mac ? "Touch ID" : "Windows Hello"}
+            </span>
+            <Switch
+              checked={enableBiometric}
+              onCheckedChange={setEnableBiometric}
+            />
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
+          {error}
+        </p>
+      )}
+
+      <div className="flex items-center justify-end gap-2 border-t border-zinc-100 pt-3">
+        <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+          返回
         </Button>
-        <Button onClick={onContinue}>下一步</Button>
+        <Button type="submit" size="sm" disabled={busy}>
+          {busy ? "正在恢复..." : previewMode ? "完成预览" : "恢复并解锁"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function CloudSyncStep({
+  previewMode,
+  onTestConnection,
+  onSaveAndSync,
+  onSkip,
+}: {
+  previewMode: boolean;
+  onTestConnection: (config: SyncConfig) => Promise<RemoteProbeResult>;
+  onSaveAndSync: (config: SyncConfig) => Promise<void>;
+  onSkip: () => void;
+}) {
+  const [config, setConfig] = useState<SyncConfig>(
+    createEmptySyncConfig("cloudflare_r2"),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await onSaveAndSync(config);
+    } catch (err) {
+      setError(String(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col items-center text-center">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-600">
+          <Cloud className="h-5 w-5" />
+        </div>
+        <h1 className="mt-3 text-[17px] font-semibold tracking-tight text-zinc-900">
+          端到端加密云同步（可选）
+        </h1>
+      </div>
+
+      <SyncConfigForm
+        compact
+        value={config}
+        onChange={setConfig}
+        onTestConnection={onTestConnection}
+      />
+
+      {error && (
+        <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
+          {error}
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-2 border-t border-zinc-100 pt-3.5">
+        <Button type="button" variant="ghost" size="sm" onClick={onSkip}>
+          暂不开启（仅本地）
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={busy}
+          onClick={() => void submit()}
+        >
+          {busy ? "同步中..." : previewMode ? "下一步" : "保存并首次同步"}
+        </Button>
       </div>
     </div>
   );
@@ -343,7 +538,9 @@ function FirstProfileStep({
   const [name, setName] = useState(defaultTpl.name);
   const [slug, setSlug] = useState(defaultTpl.slug);
   const [category, setCategory] = useState<ProfileCategory>(defaultTpl.category);
-  const [fields, setFields] = useState<SecretField[]>(cloneTemplateFields(defaultTpl));
+  const [fields, setFields] = useState<SecretField[]>(
+    cloneTemplateFields(defaultTpl),
+  );
   const [dragOver, setDragOver] = useState(false);
   const [jsonMeta, setJsonMeta] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -392,7 +589,7 @@ function FirstProfileStep({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSave || saving) return;
+    if (!previewMode && (!canSave || saving)) return;
     setSaving(true);
     try {
       await onCreate({
@@ -544,7 +741,11 @@ function FirstProfileStep({
             载入示例
           </Button>
         </div>
-        <Button type="submit" size="sm" disabled={!previewMode && (!canSave || saving)}>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={!previewMode && (!canSave || saving)}
+        >
           {saving ? "保存中..." : previewMode ? "完成预览" : "保存并进入 Fork"}
         </Button>
       </div>

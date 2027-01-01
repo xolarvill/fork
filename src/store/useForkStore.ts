@@ -9,13 +9,18 @@ import {
   invokeExportDiagnosticsLog,
   invokeExportProjectEnv,
   invokeGetSnapshot,
+  invokeGetSyncConfig,
   invokeImportSampleProfiles,
   invokeInitializeVault,
   invokeLockVault,
   invokeOpenReleaseUrl,
+  invokeRestoreVaultFromCloud,
   invokeRevokeProject,
   invokeSaveSettings,
+  invokeSaveSyncConfig,
   invokeSetTrayIconStyle,
+  invokeSyncNow,
+  invokeTestSyncConnection,
   invokeToggleProjectStatus,
   invokeToggleSkillInstall,
   invokeTriggerTestApproval,
@@ -31,6 +36,8 @@ import type {
   ProjectBinding,
   SecretProfile,
   SkillClient,
+  SyncConfig,
+  SyncStatusView,
   UpdateInfo,
   VaultSettings,
   VaultStatus,
@@ -62,6 +69,16 @@ export function useForkStore() {
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [settings, setSettingsState] = useState<VaultSettings>(INITIAL_SETTINGS);
   const [skillClients, setSkillClients] = useState<SkillClient[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusView>({
+    configured: false,
+    provider: "disabled",
+    mode: "read_write",
+    vaultId: "",
+    autoSync: true,
+    lastRevision: 0,
+    pendingPush: false,
+  });
+  const [syncing, setSyncing] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
@@ -118,6 +135,9 @@ export function useForkStore() {
     setActivities(snap.activities);
     setSettingsState(snap.settings);
     setSkillClients(snap.skillClients);
+    if (snap.syncStatus) {
+      setSyncStatus(snap.syncStatus);
+    }
   }, []);
 
   const refresh = useCallback(async () => {
@@ -389,6 +409,60 @@ export function useForkStore() {
     }
   }, [checkForUpdates]);
 
+  const getSyncConfig = useCallback(async () => {
+    return invokeGetSyncConfig();
+  }, []);
+
+  const saveSyncConfig = useCallback(
+    async (config: SyncConfig) => {
+      const snap = await invokeSaveSyncConfig(config);
+      applySnapshot(snap);
+      showToast(
+        config.provider === "disabled" ? "已关闭云同步" : "云同步配置已保存",
+        undefined,
+        "emerald",
+      );
+    },
+    [applySnapshot, showToast],
+  );
+
+  const testSyncConnection = useCallback(async (config: SyncConfig) => {
+    return invokeTestSyncConnection(config);
+  }, []);
+
+  const syncNow = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const sum = await invokeSyncNow();
+      await refresh();
+      showToast(
+        `同步完成 · rev ${sum.revision}`,
+        sum.conflicts > 0
+          ? `+${sum.added} / ~${sum.updated} / -${sum.deleted} / 保留 ${sum.conflicts} 份冲突副本`
+          : `+${sum.added} / ~${sum.updated} / -${sum.deleted}`,
+        sum.conflicts > 0 ? "amber" : "emerald",
+      );
+    } catch (err) {
+      await refresh();
+      showToast("同步失败", String(err), "rose");
+    } finally {
+      setSyncing(false);
+    }
+  }, [refresh, showToast]);
+
+  const restoreVaultFromCloud = useCallback(
+    async (config: SyncConfig, passphrase: string, enableBiometric: boolean) => {
+      const snap = await invokeRestoreVaultFromCloud(
+        config,
+        passphrase,
+        enableBiometric,
+      );
+      applySnapshot(snap);
+      showToast("已从云端恢复金库", `${snap.profiles.length} 个凭证包`, "emerald");
+    },
+    [applySnapshot, showToast],
+  );
+
   return {
     loading,
     status,
@@ -397,6 +471,8 @@ export function useForkStore() {
     activities,
     settings,
     skillClients,
+    syncStatus,
+    syncing,
     toasts,
     dismissToast,
     refresh,
@@ -415,6 +491,11 @@ export function useForkStore() {
     saveSettings,
     toggleSkillInstall,
     triggerTestApproval,
+    getSyncConfig,
+    saveSyncConfig,
+    testSyncConnection,
+    syncNow,
+    restoreVaultFromCloud,
     updateInfo,
     checkingUpdate,
     downloadingUpdate,
