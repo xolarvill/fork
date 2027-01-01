@@ -7,7 +7,7 @@
 **A 24/7 local secret gateway for you and your AI agents.**
 
 [![release](https://img.shields.io/github/v/release/neational/fork?color=18181b&label=release)](https://github.com/neational/fork/releases/latest)
-[![status](https://img.shields.io/badge/status-Stage%201.5-brightgreen)](#status)
+[![status](https://img.shields.io/badge/status-Stage%202%20E2EE%20sync-brightgreen)](#status)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#download)
 [![local](https://img.shields.io/badge/data-local--first-brightgreen)](#)
 [![ui](https://img.shields.io/badge/UI-light%20minimal-fafafa?labelColor=18181b)](#)
@@ -32,9 +32,9 @@ Get the latest desktop app or standalone `fork` CLI from [GitHub Releases](https
 
 ## Quick Start
 
-1. **Create your local vault** — On first launch, set a master recovery passphrase (8+ characters) and optionally enable **Windows Hello** or **Touch ID** for everyday unlocking.
-2. **Add your first credential profile** — Pick a built-in template (**Shopify Admin**, **Google Service Account** with drag-and-drop `.json`, **Meta Ads**, **API Key**, or **Custom**), or load sample profiles to explore.
-3. **Connect your AI agent** — Open **Settings → Agent Skill** and install Fork's `SKILL.md` into Claude Code, Codex, Cursor, or Antigravity in one click. Place the `fork` binary from the release archive on your `PATH`.
+1. **Create or restore your vault** — Set a master recovery passphrase (8+ characters) and optionally enable **Windows Hello** or **Touch ID**, or restore an existing vault from **Cloudflare R2** / a local sync folder (iCloud Drive / OneDrive / Dropbox).
+2. **Optional E2EE cloud sync** — Keep profiles synced across your machines (or share a **read-only** team vault via Cloudflare R2 Read-Only tokens). Cloud providers never see plaintext keys.
+3. **Add your first credential & connect agents** — Pick a template (**Shopify Admin**, **Google Service Account** with `.json` drag-and-drop, **Meta Ads**, **API Key**, or **Custom**), then open **Settings → Agent Skill** to install `SKILL.md` in one click.
 
 ## How It Works
 
@@ -67,11 +67,12 @@ GOOGLE_APPLICATION_CREDENTIALS = "ga4.service_account_json"
 - **Single source of truth** — update a rotated token in one place; every bound project picks it up on the next run.
 - **Zero popup fatigue** — vault unlock and project binding are decoupled; multi-profile requests merge into one popup, and bound projects run silently.
 - **Pure light, native feel** — bright, minimalist UI tailored to both Windows and macOS, with switchable tray / menu bar icon styles.
-- **Escape hatch included** — need a plain `.env` for a legacy tool? Export it manually, track the warning badge, and clean it up in one click.
+- **Zero-knowledge E2EE sync** — sync encrypted single-file vaults (`vaults/<vault_id>.v1.enc`) via **Cloudflare R2** or a local sync folder, with **read-only** mode for small teams and conflict-safe copies.
+- **Lightweight update checks** — zero-polling check against GitHub Releases (once per 24h on open or manually in Settings) with one-click platform installer download.
 
 ## Status
 
-Currently at **Stage 1.5** — native cross-platform local vault, standalone CLI, biometric unlock, developer mode, and automated GitHub Releases are up and running.
+Currently at **Stage 2** — native cross-platform local vault, standalone CLI, lightweight update checker, and end-to-end encrypted cloud sync (**Cloudflare R2** & **local sync folders**) are up and running.
 
 See full product and technical details in [docs/spec.md](docs/spec.md).
 
@@ -81,4 +82,5 @@ See full product and technical details in [docs/spec.md](docs/spec.md).
 - [x] **Stage 0** — Pure-light desktop UX MVP (Windows & macOS native chrome, tray icon switcher, batch approval popup)
 - [x] **Stage 1** — Encrypted local vault, zero-WebView tray daemon, multi-step onboarding, local IPC, `fork` CLI, streaming output redaction, `SKILL.md`
 - [x] **Stage 1.5** — Native Windows Hello / DPAPI, macOS Touch ID / Keychain, screen-lock auto-lock, login item, passphrase rotation, developer mode, and automated cross-platform releases
-- [ ] **Stage 2** — End-to-end encrypted cloud sync & optional local HTTP proxy mode
+- [x] **Stage 2** — Lightweight update checker & end-to-end encrypted cloud sync (Cloudflare R2 + local sync folders + read-only team mode)
+- [ ] **Stage 3** — Optional local HTTP proxy/tunnel mode & enterprise Workers auth gateway

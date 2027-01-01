@@ -217,6 +217,15 @@ Configurable auto-lock TTL options: **Lock on screen lock**, **4 hours**, **8 ho
 - Ship production `SKILL.md` and real one-click installers for supported coding agents.
 - Swap MVP mock store seamlessly behind the existing React UI.
 
-### Stage 2 — Sync & Advanced Transport
-- Optional end-to-end encrypted cloud sync (WebDAV / S3 / Cloudflare R2 / private Git) and multi-machine pairing.
-- Optional local HTTP proxy/tunnel mode for pure-HTTP APIs (so secrets never even enter child process memory) with live request inspection in the tray.
+### Stage 2 — Updater & E2EE Cloud Sync (Implemented)
+- **Lightweight Update Checker (Option B)**: zero-polling GitHub `releases/latest` check (on window open if > 24h since last check, or manually via **Settings → Version**), displaying release notes and downloading/opening the platform-matched installer (`.exe` / `.dmg` / `.deb`).
+- **End-to-End Encrypted Sync (`fork-core::sync`)**:
+  - Single-file zero-knowledge envelope (`vaults/<vault_id>.v1.enc`): outer header holds `schemaVersion`, `vaultId`, `revision`, and Argon2id-wrapped `wrappedVmk`; inner payload (profiles + delete tombstones) is encrypted with `XChaCha20-Poly1305` (AAD bound to `vault_id`).
+  - Initial backends: **Cloudflare R2 / S3-compatible** (pure-Rust AWS SigV4 + `ETag` `If-Match`) and **Local Sync Folder** (iCloud Drive / OneDrive / Dropbox with atomic rename).
+  - Supports **Read-Write** and **Read-Only** modes so small teams can share vaults via R2 Read-Only API tokens with zero backend servers.
+  - Conflict-safe per-profile merge: tombstones prevent resurrection; concurrent divergent edits keep the newer version primary and preserve the older copy as `<slug>-conflict-YYYYMMDD`.
+  - Event-driven auto-sync on unlock and profile writes (zero background polling); Onboarding `cloud_sync` step and new-machine cloud restore enabled.
+
+### Stage 3 — Advanced Transport & Enterprise Gateway
+- Optional local HTTP proxy/tunnel mode for pure-HTTP APIs (so secrets never enter child process memory) with live request inspection in the tray.
+- Optional Cloudflare Workers + D1 zero-knowledge enterprise gateway in front of R2 (per-member key envelopes for instant offboarding revocation, role-based vault access, centralized redacted audit logs).
