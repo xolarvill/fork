@@ -83,7 +83,10 @@ export function selectionToForkToml(
     projectName,
     bindings: selected.map((s) => ({
       slot: s.slot,
-      profileSlug: profileMap.get(s.profileId)?.slug ?? s.slot,
+      profileSlug:
+        s.createdProfile?.slug ||
+        profileMap.get(s.profileId)?.slug ||
+        s.slot,
       mappings: s.mappings,
     })),
   });

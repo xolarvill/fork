@@ -70,12 +70,46 @@ export interface ProjectBinding {
   approvedAt: string;
 }
 
+export type ApprovalItemMode =
+  | "bind_existing"
+  | "create_new"
+  | "import_from_source";
+
+export interface DraftFieldSpec {
+  key: string;
+  label: string;
+  kind: SecretFieldKind;
+  defaultValue?: string;
+  maskedPreview?: string;
+  sourceFile?: string;
+  sourceVar?: string;
+}
+
+export interface DraftProfileSpec {
+  suggestedSlug: string;
+  suggestedName: string;
+  category: ProfileCategory;
+  highSensitivity: boolean;
+  fields: DraftFieldSpec[];
+  matchedExistingProfileId?: string;
+}
+
+export interface NewProfileSubmission {
+  slug: string;
+  name: string;
+  category: ProfileCategory;
+  highSensitivity: boolean;
+  fields: SecretField[];
+}
+
 export interface ApprovalProfileRequest {
   slot: string;
   requestedProfileId: string;
   category: ProfileCategory;
   reason?: string;
   mappings: ProfileEnvMapping[];
+  mode?: ApprovalItemMode;
+  draft?: DraftProfileSpec;
 }
 
 export interface ApprovalRequest {
@@ -90,6 +124,8 @@ export interface ApprovalRequest {
   /** Secret-free catalog metadata passed to the floating popup window. */
   availableProfiles: CatalogProfile[];
   biometricEnrolled?: boolean;
+  sourceFiles?: string[];
+  bindProject?: boolean;
 }
 
 export type ApprovalDecision = "approve_bind" | "allow_once" | "reject";
@@ -98,6 +134,7 @@ export interface ApprovalSelection {
   slot: string;
   profileId: string;
   mappings: ProfileEnvMapping[];
+  createdProfile?: NewProfileSubmission;
 }
 
 export interface ApprovalResolution {
