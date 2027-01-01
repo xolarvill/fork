@@ -2,6 +2,7 @@ pub mod crypto;
 pub mod error;
 pub mod ipc;
 pub mod manifest;
+pub mod migrate;
 pub mod models;
 pub mod os_auth;
 pub mod redactor;

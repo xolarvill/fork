@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::{CatalogProfile, VaultStatus};
+use crate::models::{CatalogProfile, ProfileCategory, SecretFieldKind, VaultStatus};
 
 /// Deterministic endpoint scoped by `data_dir` so isolated test runs never collide with a live daemon.
 pub fn ipc_endpoint(data_dir: &Path) -> String {
@@ -23,15 +23,103 @@ pub fn ipc_endpoint(data_dir: &Path) -> String {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateProfileFieldSpec {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SecretFieldKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_var: Option<String>,
+    #[serde(default)]
+    pub is_file: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateProfileSpec {
+    pub slot: String,
+    pub slug: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<ProfileCategory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    #[serde(default)]
+    pub high_sensitivity: bool,
+    #[serde(default)]
+    pub fields: Vec<CreateProfileFieldSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationFieldPlan {
+    pub env_var: String,
+    pub field_key: String,
+    pub label: String,
+    pub kind: SecretFieldKind,
+    pub source_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_var: Option<String>,
+    #[serde(default)]
+    pub is_file: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationItemSpec {
+    pub slot: String,
+    pub slug: String,
+    pub name: String,
+    pub category: ProfileCategory,
+    #[serde(default)]
+    pub high_sensitivity: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse_profile_slug: Option<String>,
+    pub fields: Vec<MigrationFieldPlan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FingerprintMatch {
+    pub hash: String,
+    pub profile_id: String,
+    pub profile_slug: String,
+    pub profile_name: String,
+    pub field_key: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum IpcRequest {
     Status,
     Catalog,
+    MatchFingerprints {
+        value_hashes: Vec<String>,
+    },
     RequestApproval {
         project_path: String,
         manifest_toml: String,
         source_label: String,
+    },
+    RequestCreate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_name: Option<String>,
+        source_label: String,
+        specs: Vec<CreateProfileSpec>,
+    },
+    RequestMigration {
+        project_path: String,
+        project_name: String,
+        source_label: String,
+        items: Vec<MigrationItemSpec>,
     },
     ResolveRun {
         project_path: String,
@@ -77,11 +165,32 @@ pub struct ResolvedRunPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum IpcResponse {
-    Status { data: VaultStatus },
-    Catalog { profiles: Vec<CatalogProfile> },
-    Approved { already_bound: bool, profile_slugs: Vec<String> },
-    Rejected { reason: String },
-    RunReady { payload: ResolvedRunPayload },
+    Status {
+        data: VaultStatus,
+    },
+    Catalog {
+        profiles: Vec<CatalogProfile>,
+    },
+    FingerprintMatches {
+        matches: Vec<FingerprintMatch>,
+    },
+    Approved {
+        already_bound: bool,
+        profile_slugs: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        created_slugs: Vec<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        slot_slugs: BTreeMap<String, String>,
+    },
+    Rejected {
+        reason: String,
+    },
+    RunReady {
+        payload: ResolvedRunPayload,
+    },
     Ok,
-    Error { code: String, message: String },
+    Error {
+        code: String,
+        message: String,
+    },
 }

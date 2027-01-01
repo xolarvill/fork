@@ -247,6 +247,60 @@ pub struct VaultStatus {
     pub app_version: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalItemMode {
+    BindExisting,
+    CreateNew,
+    ImportFromSource,
+}
+
+impl Default for ApprovalItemMode {
+    fn default() -> Self {
+        Self::BindExisting
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftFieldSpec {
+    pub key: String,
+    pub label: String,
+    pub kind: SecretFieldKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub masked_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_var: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftProfileSpec {
+    pub suggested_slug: String,
+    pub suggested_name: String,
+    pub category: ProfileCategory,
+    #[serde(default)]
+    pub high_sensitivity: bool,
+    pub fields: Vec<DraftFieldSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_existing_profile_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewProfileSubmission {
+    pub slug: String,
+    pub name: String,
+    pub category: ProfileCategory,
+    #[serde(default)]
+    pub high_sensitivity: bool,
+    pub fields: Vec<SecretField>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalProfileRequest {
@@ -256,6 +310,14 @@ pub struct ApprovalProfileRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub mappings: Vec<ProfileEnvMapping>,
+    #[serde(default)]
+    pub mode: ApprovalItemMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<DraftProfileSpec>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +334,10 @@ pub struct ApprovalRequest {
     pub available_profiles: Vec<CatalogProfile>,
     #[serde(default)]
     pub biometric_enrolled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_files: Vec<String>,
+    #[serde(default = "default_true")]
+    pub bind_project: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +354,8 @@ pub struct ApprovalSelection {
     pub slot: String,
     pub profile_id: String,
     pub mappings: Vec<ProfileEnvMapping>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_profile: Option<NewProfileSubmission>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
