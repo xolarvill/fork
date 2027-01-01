@@ -1680,6 +1680,25 @@ pub fn run() {
 
             ipc_server::start_ipc_server(app.handle().clone(), core.clone());
 
+            let updated_skills = skills::sync_installed_skills();
+            if !updated_skills.is_empty() {
+                if let Ok(store) = core.store.lock() {
+                    let _ = store.append_activity(&ActivityEntry {
+                        id: new_id("act"),
+                        timestamp: now_iso(),
+                        kind: ActivityType::Vault,
+                        project_name: None,
+                        profile_slugs: Vec::new(),
+                        summary: format!(
+                            "已自动同步 Agent Skill 至 v{}：{}",
+                            env!("CARGO_PKG_VERSION"),
+                            updated_skills.join("、")
+                        ),
+                        redaction_count: None,
+                    });
+                }
+            }
+
             #[cfg(target_os = "macos")]
             register_macos_screen_lock_observer(app.handle().clone(), core.clone());
 
