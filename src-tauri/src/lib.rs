@@ -1,14 +1,15 @@
 mod ipc_server;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fork_core::ipc::ipc_endpoint;
 use fork_core::models::{
-    new_id, now_iso, ActivityEntry, ActivityType, ApprovalDecision, ApprovalProfileRequest,
-    ApprovalRequest, ApprovalResolution, AutoLockPolicy, DesktopSnapshot,
-    ProjectBinding, ProjectProfileBinding, ProjectStatus, SecretProfile, SkillClient,
+    new_id, now_iso, ActivityEntry, ActivityType, ApprovalDecision, ApprovalItemMode,
+    ApprovalProfileRequest, ApprovalRequest, ApprovalResolution, AutoLockPolicy, DesktopSnapshot,
+    ProjectBinding, ProjectProfileBinding, ProjectStatus, SecretField, SecretProfile, SkillClient,
     VaultSettings, VaultStatus,
 };
 use fork_core::{default_data_dir, os_auth, skills, sync, updater, VaultKey, VaultStore};
@@ -24,6 +25,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 pub struct PendingApprovalSlot {
     pub request: ApprovalRequest,
     pub responder: Option<mpsc::Sender<ApprovalResolution>>,
+    /// Plaintext fields read locally during `fork migrate apply`; kept strictly in Rust memory.
+    pub staged_import_fields: HashMap<(String, String), SecretField>,
 }
 
 pub struct DaemonCore {
@@ -548,7 +551,20 @@ pub fn open_approval_window(
     core: &Arc<DaemonCore>,
     request: ApprovalRequest,
     responder: Option<mpsc::Sender<ApprovalResolution>>,
+    staged_import_fields: HashMap<(String, String), SecretField>,
 ) -> Result<(), String> {
+    let has_form_items = request.items.iter().any(|i| {
+        matches!(
+            i.mode,
+            ApprovalItemMode::CreateNew | ApprovalItemMode::ImportFromSource
+        )
+    });
+    let (win_w, win_h) = if has_form_items {
+        (480.0, 600.0)
+    } else {
+        (440.0, 540.0)
+    };
+
     {
         let mut pending = core
             .pending_approval
@@ -572,10 +588,12 @@ pub fn open_approval_window(
         *pending = Some(PendingApprovalSlot {
             request: request.clone(),
             responder,
+            staged_import_fields,
         });
     }
 
     if let Some(window) = app.get_webview_window("approval") {
+        let _ = window.set_size(tauri::LogicalSize::new(win_w, win_h));
         position_approval_bottom_right(&window);
         let _ = window.unminimize();
         let _ = window.show();
@@ -598,7 +616,7 @@ pub fn open_approval_window(
         WebviewUrl::App("index.html?window=approval".into()),
     )
     .title("Fork 授权请求")
-    .inner_size(440.0, 540.0)
+    .inner_size(win_w, win_h)
     .resizable(false)
     .decorations(false)
     .always_on_top(true)
@@ -623,10 +641,68 @@ pub fn open_approval_window(
     Ok(())
 }
 
-fn persist_approval_resolution(core: &Arc<DaemonCore>, res: &ApprovalResolution) {
+fn persist_approval_resolution(
+    core: &Arc<DaemonCore>,
+    res: &mut ApprovalResolution,
+    staged_import_fields: &HashMap<(String, String), SecretField>,
+    bind_project: bool,
+) -> (Vec<String>, bool) {
+    let mut created_slugs = Vec::new();
+    let mut imported_any = false;
+
+    let vmk = core.current_vmk();
     let Ok(store) = core.store.lock() else {
-        return;
+        return (created_slugs, imported_any);
     };
+
+    if matches!(
+        res.decision,
+        ApprovalDecision::ApproveBind | ApprovalDecision::AllowOnce
+    ) {
+        for sel in &mut res.selected {
+            let Some(sub) = sel.created_profile.clone() else {
+                continue;
+            };
+            let Some(ref key) = vmk else {
+                continue;
+            };
+            let mut fields = sub.fields;
+            for f in &mut fields {
+                if f.value.is_empty() {
+                    if let Some(staged) = staged_import_fields.get(&(sel.slot.clone(), f.key.clone()))
+                    {
+                        f.value = staged.value.clone();
+                        if f.file_name.is_none() {
+                            f.file_name = staged.file_name.clone();
+                        }
+                        imported_any = true;
+                    }
+                }
+            }
+            let slug = sub.slug.trim().to_string();
+            let name = if sub.name.trim().is_empty() {
+                slug.clone()
+            } else {
+                sub.name.trim().to_string()
+            };
+            let profile = SecretProfile {
+                id: new_id("prof"),
+                slug: slug.clone(),
+                name,
+                category: sub.category,
+                description: None,
+                fields,
+                high_sensitivity: sub.high_sensitivity,
+                updated_at: res.resolved_at.clone(),
+                version: 1,
+            };
+            if store.upsert_profile(key, &profile).is_ok() {
+                sel.profile_id = profile.id;
+                created_slugs.push(slug);
+            }
+        }
+    }
+
     let catalog = store.list_catalog().unwrap_or_default();
     let slugs: Vec<String> = res
         .selected
@@ -664,77 +740,86 @@ fn persist_approval_resolution(core: &Arc<DaemonCore>, res: &ApprovalResolution)
             });
         }
         ApprovalDecision::ApproveBind => {
-            let existing = store.find_project_by_path(&res.project_path).ok().flatten();
-            let proj = match existing {
-                None => ProjectBinding {
-                    id: new_id("proj"),
-                    name: res.project_name.clone(),
-                    path: res.project_path.clone(),
-                    status: ProjectStatus::Active,
-                    bindings: res
-                        .selected
-                        .iter()
-                        .map(|s| ProjectProfileBinding {
-                            slot: s.slot.clone(),
-                            profile_id: s.profile_id.clone(),
-                            mappings: s.mappings.clone(),
-                        })
-                        .collect(),
-                    has_local_env_copy: false,
-                    local_env_path: None,
-                    last_used_at: res.resolved_at.clone(),
-                    approved_at: res.resolved_at.clone(),
-                },
-                Some(mut p) => {
-                    for s in &res.selected {
-                        let item = ProjectProfileBinding {
-                            slot: s.slot.clone(),
-                            profile_id: s.profile_id.clone(),
-                            mappings: s.mappings.clone(),
-                        };
-                        if let Some(idx) = p.bindings.iter().position(|b| b.slot == s.slot) {
-                            p.bindings[idx] = item;
-                        } else {
-                            p.bindings.push(item);
+            if bind_project && !res.project_path.is_empty() {
+                let existing = store.find_project_by_path(&res.project_path).ok().flatten();
+                let proj = match existing {
+                    None => ProjectBinding {
+                        id: new_id("proj"),
+                        name: res.project_name.clone(),
+                        path: res.project_path.clone(),
+                        status: ProjectStatus::Active,
+                        bindings: res
+                            .selected
+                            .iter()
+                            .map(|s| ProjectProfileBinding {
+                                slot: s.slot.clone(),
+                                profile_id: s.profile_id.clone(),
+                                mappings: s.mappings.clone(),
+                            })
+                            .collect(),
+                        has_local_env_copy: false,
+                        local_env_path: None,
+                        last_used_at: res.resolved_at.clone(),
+                        approved_at: res.resolved_at.clone(),
+                    },
+                    Some(mut p) => {
+                        for s in &res.selected {
+                            let item = ProjectProfileBinding {
+                                slot: s.slot.clone(),
+                                profile_id: s.profile_id.clone(),
+                                mappings: s.mappings.clone(),
+                            };
+                            if let Some(idx) = p.bindings.iter().position(|b| b.slot == s.slot) {
+                                p.bindings[idx] = item;
+                            } else {
+                                p.bindings.push(item);
+                            }
                         }
+                        p.status = ProjectStatus::Active;
+                        p.last_used_at = res.resolved_at.clone();
+                        p.approved_at = res.resolved_at.clone();
+                        p
                     }
-                    p.status = ProjectStatus::Active;
-                    p.last_used_at = res.resolved_at.clone();
-                    p.approved_at = res.resolved_at.clone();
-                    p
-                }
+                };
+                let _ = store.upsert_project(&proj);
+            }
+            let action_label = if imported_any {
+                "导入并绑定"
+            } else if !created_slugs.is_empty() && bind_project {
+                "创建并绑定"
+            } else if !created_slugs.is_empty() {
+                "创建凭证"
+            } else if res.is_incremental {
+                "增量绑定"
+            } else {
+                "批量绑定"
             };
-            let _ = store.upsert_project(&proj);
             let _ = store.append_activity(&ActivityEntry {
                 id: new_id("act"),
                 timestamp: res.resolved_at.clone(),
                 kind: ActivityType::Approval,
                 project_name: Some(res.project_name.clone()),
                 profile_slugs: slugs.clone(),
-                summary: format!(
-                    "{}绑定 {} 项 · {}",
-                    if res.is_incremental { "增量" } else { "批量" },
-                    slugs.len(),
-                    res.source_label
-                ),
+                summary: format!("{action_label} {} 项 · {}", slugs.len(), res.source_label),
                 redaction_count: None,
             });
         }
     }
+
+    (created_slugs, imported_any)
 }
 
 fn finish_pending_approval(
     app: &AppHandle,
     core: &Arc<DaemonCore>,
-    res: ApprovalResolution,
+    mut res: ApprovalResolution,
     close_window: bool,
 ) {
-    let responder = core
-        .pending_approval
-        .lock()
-        .ok()
-        .and_then(|mut g| g.take())
-        .and_then(|slot| slot.responder);
+    let slot = core.pending_approval.lock().ok().and_then(|mut g| g.take());
+    let (responder, staged_import_fields, bind_project) = match slot {
+        Some(s) => (s.responder, s.staged_import_fields, s.request.bind_project),
+        None => (None, HashMap::new(), true),
+    };
 
     if res.unlocked_during_approval {
         core.touch();
@@ -742,12 +827,20 @@ fn finish_pending_approval(
     }
 
     // Do not persist demo-only approvals that reference fake profiles.
+    let mut created_slugs = Vec::new();
     if res.project_path != "DEMO" {
-        persist_approval_resolution(core, &res);
+        let (created, _) =
+            persist_approval_resolution(core, &mut res, &staged_import_fields, bind_project);
+        created_slugs = created;
     }
+    drop(staged_import_fields);
 
     if let Some(tx) = responder {
         let _ = tx.send(res.clone());
+    }
+
+    if !created_slugs.is_empty() {
+        spawn_auto_sync_if_enabled(app.clone(), core.clone());
     }
 
     if close_window {
@@ -1198,7 +1291,7 @@ fn open_approval_popup(
     core: State<'_, Arc<DaemonCore>>,
     request: ApprovalRequest,
 ) -> Result<(), String> {
-    open_approval_window(&app, core.inner(), request, None)
+    open_approval_window(&app, core.inner(), request, None, HashMap::new())
 }
 
 #[tauri::command]
@@ -1233,6 +1326,8 @@ fn trigger_test_approval(
                     is_file: matches!(f.kind, fork_core::models::SecretFieldKind::File),
                 })
                 .collect(),
+            mode: ApprovalItemMode::BindExisting,
+            draft: None,
         })
         .collect();
 
@@ -1247,8 +1342,10 @@ fn trigger_test_approval(
         requested_at: now_iso(),
         available_profiles: catalog,
         biometric_enrolled: enrolled,
+        source_files: Vec::new(),
+        bind_project: true,
     };
-    open_approval_window(&app, core.inner(), req, None)
+    open_approval_window(&app, core.inner(), req, None, HashMap::new())
 }
 
 #[tauri::command]

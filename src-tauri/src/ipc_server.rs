@@ -1,12 +1,19 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use fork_core::ipc::{EphemeralFilePayload, IpcRequest, IpcResponse, ResolvedRunPayload};
+use fork_core::ipc::{
+    CreateProfileSpec, EphemeralFilePayload, FingerprintMatch, IpcRequest, IpcResponse,
+    MigrationItemSpec, ResolvedRunPayload,
+};
+use fork_core::migrate;
 use fork_core::models::{
-    new_id, now_iso, ActivityEntry, ActivityType, ApprovalDecision, ApprovalProfileRequest,
-    ApprovalRequest, ProjectProfileBinding, ProjectStatus, SecretFieldKind,
+    new_id, now_iso, ActivityEntry, ActivityType, ApprovalDecision, ApprovalItemMode,
+    ApprovalProfileRequest, ApprovalRequest, ApprovalResolution, DraftFieldSpec, DraftProfileSpec,
+    ProfileCategory, ProfileEnvMapping, ProjectProfileBinding, ProjectStatus, SecretField,
+    SecretFieldKind,
 };
 use fork_core::ForkManifest;
 use tauri::AppHandle;
@@ -164,6 +171,10 @@ fn process_request(req: IpcRequest, app: &AppHandle, core: &Arc<DaemonCore>) -> 
             }
         }
 
+        IpcRequest::MatchFingerprints { value_hashes } => {
+            handle_match_fingerprints(core, &value_hashes)
+        }
+
         IpcRequest::Lock => {
             set_locked_internal(app, core, true);
             IpcResponse::Ok
@@ -174,6 +185,27 @@ fn process_request(req: IpcRequest, app: &AppHandle, core: &Arc<DaemonCore>) -> 
             manifest_toml,
             source_label,
         } => handle_request_approval(app, core, &project_path, &manifest_toml, &source_label),
+
+        IpcRequest::RequestCreate {
+            project_path,
+            project_name,
+            source_label,
+            specs,
+        } => handle_request_create(
+            app,
+            core,
+            project_path.as_deref(),
+            project_name.as_deref(),
+            &source_label,
+            &specs,
+        ),
+
+        IpcRequest::RequestMigration {
+            project_path,
+            project_name,
+            source_label,
+            items,
+        } => handle_request_migration(app, core, &project_path, &project_name, &source_label, &items),
 
         IpcRequest::ResolveRun {
             project_path,
@@ -261,6 +293,109 @@ fn process_request(req: IpcRequest, app: &AppHandle, core: &Arc<DaemonCore>) -> 
     }
 }
 
+fn handle_match_fingerprints(core: &Arc<DaemonCore>, value_hashes: &[String]) -> IpcResponse {
+    if value_hashes.is_empty() {
+        return IpcResponse::FingerprintMatches {
+            matches: Vec::new(),
+        };
+    }
+    let Some(vmk) = core.current_vmk() else {
+        return IpcResponse::FingerprintMatches {
+            matches: Vec::new(),
+        };
+    };
+    let Ok(store) = core.store.lock() else {
+        return err_resp("lock", "store mutex poisoned");
+    };
+    let profiles = match store.list_profiles(&vmk) {
+        Ok(p) => p,
+        Err(e) => return err_resp("decrypt_error", e.to_string()),
+    };
+    let wanted: BTreeSet<&str> = value_hashes.iter().map(String::as_str).collect();
+    let mut matches = Vec::new();
+    for p in &profiles {
+        for f in &p.fields {
+            if !matches!(f.kind, SecretFieldKind::Secret | SecretFieldKind::File) {
+                continue;
+            }
+            if f.value.trim().is_empty() {
+                continue;
+            }
+            let h = migrate::value_fingerprint(&f.value);
+            if wanted.contains(h.as_str()) {
+                matches.push(FingerprintMatch {
+                    hash: h,
+                    profile_id: p.id.clone(),
+                    profile_slug: p.slug.clone(),
+                    profile_name: p.name.clone(),
+                    field_key: f.key.clone(),
+                });
+            }
+        }
+    }
+    IpcResponse::FingerprintMatches { matches }
+}
+
+fn await_approval_response(
+    app: &AppHandle,
+    core: &Arc<DaemonCore>,
+    request: ApprovalRequest,
+    staged_import_fields: HashMap<(String, String), SecretField>,
+) -> IpcResponse {
+    let (tx, rx) = mpsc::channel();
+    if let Err(e) = open_approval_window(app, core, request, Some(tx), staged_import_fields) {
+        return err_resp("popup_error", e);
+    }
+
+    match rx.recv_timeout(Duration::from_secs(300)) {
+        Ok(res) => match res.decision {
+            ApprovalDecision::Reject => IpcResponse::Rejected {
+                reason: "用户已拒绝授权".into(),
+            },
+            ApprovalDecision::ApproveBind | ApprovalDecision::AllowOnce => {
+                build_approved_response(core, &res)
+            }
+        },
+        Err(_) => IpcResponse::Rejected {
+            reason: "审批弹窗已超时或关闭".into(),
+        },
+    }
+}
+
+fn build_approved_response(core: &Arc<DaemonCore>, res: &ApprovalResolution) -> IpcResponse {
+    let catalog = core
+        .store
+        .lock()
+        .ok()
+        .and_then(|s| s.list_catalog().ok())
+        .unwrap_or_default();
+
+    let mut profile_slugs = Vec::new();
+    let mut created_slugs = Vec::new();
+    let mut slot_slugs = BTreeMap::new();
+
+    for sel in &res.selected {
+        let slug = catalog
+            .iter()
+            .find(|c| c.id == sel.profile_id)
+            .map(|c| c.slug.clone())
+            .or_else(|| sel.created_profile.as_ref().map(|c| c.slug.clone()))
+            .unwrap_or_else(|| sel.slot.clone());
+        profile_slugs.push(slug.clone());
+        slot_slugs.insert(sel.slot.clone(), slug.clone());
+        if sel.created_profile.is_some() {
+            created_slugs.push(slug);
+        }
+    }
+
+    IpcResponse::Approved {
+        already_bound: false,
+        profile_slugs,
+        created_slugs,
+        slot_slugs,
+    }
+}
+
 fn handle_request_approval(
     app: &AppHandle,
     core: &Arc<DaemonCore>,
@@ -296,6 +431,7 @@ fn handle_request_approval(
 
     let mut missing_items: Vec<ApprovalProfileRequest> = Vec::new();
     let mut covered_slugs: Vec<String> = Vec::new();
+    let mut covered_slot_slugs: BTreeMap<String, String> = BTreeMap::new();
 
     for rs in &requested_slots {
         let cat_prof = catalog
@@ -304,10 +440,17 @@ fn handle_request_approval(
             .or_else(|| catalog.iter().find(|c| c.id == rs.profile_slug));
 
         let Some(cat_prof) = cat_prof else {
-            return err_resp(
-                "profile_not_found",
-                format!("凭证包 '{}' 不存在，请先在 Fork 凭证库中添加", rs.profile_slug),
-            );
+            let draft = migrate::infer_draft_from_slot(&rs.slot, &rs.profile_slug, &rs.mappings);
+            missing_items.push(ApprovalProfileRequest {
+                slot: rs.slot.clone(),
+                requested_profile_id: format!("__create__:{}", rs.slot),
+                category: draft.category,
+                reason: Some("金库中尚未找到该凭证，可直接在此创建".into()),
+                mappings: rs.mappings.clone(),
+                mode: ApprovalItemMode::CreateNew,
+                draft: Some(draft),
+            });
+            continue;
         };
 
         let already_bound = existing_proj
@@ -326,6 +469,7 @@ fn handle_request_approval(
 
         if already_bound {
             covered_slugs.push(cat_prof.slug.clone());
+            covered_slot_slugs.insert(rs.slot.clone(), cat_prof.slug.clone());
         } else {
             missing_items.push(ApprovalProfileRequest {
                 slot: rs.slot.clone(),
@@ -333,6 +477,8 @@ fn handle_request_approval(
                 category: cat_prof.category,
                 reason: None,
                 mappings: rs.mappings.clone(),
+                mode: ApprovalItemMode::BindExisting,
+                draft: None,
             });
         }
     }
@@ -341,6 +487,8 @@ fn handle_request_approval(
         return IpcResponse::Approved {
             already_bound: true,
             profile_slugs: covered_slugs,
+            created_slugs: Vec::new(),
+            slot_slugs: covered_slot_slugs,
         };
     }
 
@@ -359,34 +507,325 @@ fn handle_request_approval(
         requested_at: now_iso(),
         available_profiles: catalog,
         biometric_enrolled,
+        source_files: Vec::new(),
+        bind_project: true,
     };
 
-    let (tx, rx) = mpsc::channel();
-    if let Err(e) = open_approval_window(app, core, request, Some(tx)) {
-        return err_resp("popup_error", e);
+    await_approval_response(app, core, request, HashMap::new())
+}
+
+fn handle_request_create(
+    app: &AppHandle,
+    core: &Arc<DaemonCore>,
+    project_path: Option<&str>,
+    project_name: Option<&str>,
+    source_label: &str,
+    specs: &[CreateProfileSpec],
+) -> IpcResponse {
+    if specs.is_empty() {
+        return err_resp("invalid_request", "至少需要 1 个待创建的凭证定义");
+    }
+    let (catalog, existing_proj, biometric_enrolled) = {
+        let Ok(store) = core.store.lock() else {
+            return err_resp("lock", "store mutex poisoned");
+        };
+        if !store.is_initialized().unwrap_or(false) {
+            return err_resp("not_initialized", "请先打开 Fork 初始化本地金库");
+        }
+        let cat = match store.list_catalog() {
+            Ok(c) => c,
+            Err(e) => return err_resp("db_error", e.to_string()),
+        };
+        let existing = project_path
+            .and_then(|p| store.find_project_by_path(p).ok().flatten());
+        let enrolled = store.has_os_wrapped_vmk().unwrap_or(false);
+        (cat, existing, enrolled)
+    };
+
+    let mut items = Vec::new();
+    for spec in specs {
+        let slot = if spec.slot.trim().is_empty() {
+            spec.slug.replace('-', "_")
+        } else {
+            spec.slot.trim().to_string()
+        };
+        let mut draft = if let Some(ref tpl) = spec.template {
+            migrate::template_draft(tpl, &spec.slug, spec.name.as_deref())
+        } else {
+            DraftProfileSpec {
+                suggested_slug: spec.slug.trim().to_string(),
+                suggested_name: spec
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| migrate::humanize_key(&spec.slug)),
+                category: spec.category.unwrap_or(ProfileCategory::Custom),
+                high_sensitivity: spec.high_sensitivity,
+                fields: Vec::new(),
+                matched_existing_profile_id: None,
+            }
+        };
+
+        if let Some(cat) = spec.category {
+            draft.category = cat;
+        }
+        if spec.high_sensitivity {
+            draft.high_sensitivity = true;
+        }
+
+        if !spec.fields.is_empty() {
+            draft.fields = spec
+                .fields
+                .iter()
+                .map(|f| {
+                    let kind = f
+                        .kind
+                        .unwrap_or_else(|| migrate::infer_field_kind(&f.key, f.is_file));
+                    DraftFieldSpec {
+                        key: f.key.clone(),
+                        label: f
+                            .label
+                            .clone()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| migrate::humanize_key(&f.key)),
+                        kind,
+                        default_value: f.default_value.clone(),
+                        masked_preview: None,
+                        source_file: None,
+                        source_var: None,
+                    }
+                })
+                .collect();
+        } else if draft.fields.is_empty() {
+            draft.fields.push(DraftFieldSpec {
+                key: "api_key".into(),
+                label: "API Key".into(),
+                kind: SecretFieldKind::Secret,
+                default_value: None,
+                masked_preview: None,
+                source_file: None,
+                source_var: None,
+            });
+        }
+
+        let mappings: Vec<ProfileEnvMapping> = if !spec.fields.is_empty() {
+            spec.fields
+                .iter()
+                .map(|f| {
+                    let is_file = f.is_file || f.kind == Some(SecretFieldKind::File);
+                    ProfileEnvMapping {
+                        env_var: f
+                            .env_var
+                            .clone()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| format!("{}_{}", slot, f.key).to_uppercase()),
+                        field_key: f.key.clone(),
+                        is_file,
+                    }
+                })
+                .collect()
+        } else {
+            draft
+                .fields
+                .iter()
+                .map(|f| ProfileEnvMapping {
+                    env_var: format!("{}_{}", slot, f.key).to_uppercase(),
+                    field_key: f.key.clone(),
+                    is_file: f.kind == SecretFieldKind::File,
+                })
+                .collect()
+        };
+
+        if let Some(existing_prof) = catalog.iter().find(|c| c.slug == spec.slug) {
+            items.push(ApprovalProfileRequest {
+                slot,
+                requested_profile_id: existing_prof.id.clone(),
+                category: existing_prof.category,
+                reason: Some("金库中已存在同名凭证，可直接复用授权".into()),
+                mappings,
+                mode: ApprovalItemMode::BindExisting,
+                draft: None,
+            });
+        } else {
+            items.push(ApprovalProfileRequest {
+                slot: slot.clone(),
+                requested_profile_id: format!("__create__:{slot}"),
+                category: draft.category,
+                reason: Some("请求新建凭证并加密入库".into()),
+                mappings,
+                mode: ApprovalItemMode::CreateNew,
+                draft: Some(draft),
+            });
+        }
     }
 
-    match rx.recv_timeout(Duration::from_secs(300)) {
-        Ok(res) => match res.decision {
-            ApprovalDecision::Reject => IpcResponse::Rejected {
-                reason: "用户已拒绝授权".into(),
-            },
-            ApprovalDecision::ApproveBind | ApprovalDecision::AllowOnce => {
-                let slugs: Vec<String> = res
-                    .selected
-                    .iter()
-                    .map(|s| s.slot.clone())
-                    .collect();
-                IpcResponse::Approved {
-                    already_bound: false,
-                    profile_slugs: slugs,
-                }
-            }
+    let resolved_name = project_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            project_path.and_then(|p| {
+                Path::new(p)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
+        })
+        .unwrap_or_else(|| "Fork 凭证库".to_string());
+
+    let request = ApprovalRequest {
+        id: new_id("req"),
+        scenario_key: "create".into(),
+        project_name: resolved_name,
+        project_path: project_path.unwrap_or("").to_string(),
+        source_label: if source_label.trim().is_empty() {
+            "fork create".to_string()
+        } else {
+            source_label.to_string()
         },
-        Err(_) => IpcResponse::Rejected {
-            reason: "审批弹窗已超时或关闭".into(),
-        },
+        is_incremental: existing_proj.is_some(),
+        items,
+        requested_at: now_iso(),
+        available_profiles: catalog,
+        biometric_enrolled,
+        source_files: Vec::new(),
+        bind_project: project_path.is_some(),
+    };
+
+    await_approval_response(app, core, request, HashMap::new())
+}
+
+fn handle_request_migration(
+    app: &AppHandle,
+    core: &Arc<DaemonCore>,
+    project_path: &str,
+    project_name: &str,
+    source_label: &str,
+    items_spec: &[MigrationItemSpec],
+) -> IpcResponse {
+    if items_spec.is_empty() {
+        return err_resp("invalid_request", "没有可迁移的凭证项");
     }
+    let project_root = Path::new(project_path);
+    if !project_root.is_dir() {
+        return err_resp("not_found", format!("项目目录不存在: {project_path}"));
+    }
+
+    let (catalog, existing_proj, biometric_enrolled) = {
+        let Ok(store) = core.store.lock() else {
+            return err_resp("lock", "store mutex poisoned");
+        };
+        if !store.is_initialized().unwrap_or(false) {
+            return err_resp("not_initialized", "请先打开 Fork 初始化本地金库");
+        }
+        let cat = match store.list_catalog() {
+            Ok(c) => c,
+            Err(e) => return err_resp("db_error", e.to_string()),
+        };
+        let existing = store.find_project_by_path(project_path).ok().flatten();
+        let enrolled = store.has_os_wrapped_vmk().unwrap_or(false);
+        (cat, existing, enrolled)
+    };
+
+    let mut approval_items = Vec::new();
+    let mut staged_import_fields: HashMap<(String, String), SecretField> = HashMap::new();
+    let mut source_files_set = BTreeSet::new();
+
+    for item in items_spec {
+        let mappings: Vec<ProfileEnvMapping> = item
+            .fields
+            .iter()
+            .map(|f| ProfileEnvMapping {
+                env_var: f.env_var.clone(),
+                field_key: f.field_key.clone(),
+                is_file: f.is_file || f.kind == SecretFieldKind::File,
+            })
+            .collect();
+
+        if let Some(ref reuse_slug) = item.reuse_profile_slug {
+            if let Some(existing_prof) = catalog.iter().find(|c| c.slug == *reuse_slug) {
+                approval_items.push(ApprovalProfileRequest {
+                    slot: item.slot.clone(),
+                    requested_profile_id: existing_prof.id.clone(),
+                    category: existing_prof.category,
+                    reason: Some("检测到与现有凭证值相同，建议直接复用".into()),
+                    mappings,
+                    mode: ApprovalItemMode::BindExisting,
+                    draft: None,
+                });
+                continue;
+            }
+        }
+
+        let mut draft_fields = Vec::new();
+        for f in &item.fields {
+            let secret_field = match migrate::load_migration_field_value(project_root, f) {
+                Ok(sf) => sf,
+                Err(e) => return err_resp("migration_read_error", e.to_string()),
+            };
+            source_files_set.insert(f.source_file.clone());
+            let masked_preview = if f.is_file || f.kind == SecretFieldKind::File {
+                format!("Service Account JSON ({} bytes)", secret_field.value.len())
+            } else {
+                migrate::mask_secret_value(&secret_field.value)
+            };
+            staged_import_fields.insert((item.slot.clone(), f.field_key.clone()), secret_field);
+            draft_fields.push(DraftFieldSpec {
+                key: f.field_key.clone(),
+                label: f.label.clone(),
+                kind: f.kind,
+                default_value: None,
+                masked_preview: Some(masked_preview),
+                source_file: Some(f.source_file.clone()),
+                source_var: f.source_var.clone(),
+            });
+        }
+
+        let matched_id = item
+            .reuse_profile_slug
+            .as_deref()
+            .and_then(|s| catalog.iter().find(|c| c.slug == s))
+            .map(|c| c.id.clone());
+
+        approval_items.push(ApprovalProfileRequest {
+            slot: item.slot.clone(),
+            requested_profile_id: format!("__import__:{}", item.slot),
+            category: item.category,
+            reason: Some("从项目本地文件安全导入（原文件不会被修改或删除）".into()),
+            mappings,
+            mode: ApprovalItemMode::ImportFromSource,
+            draft: Some(DraftProfileSpec {
+                suggested_slug: item.slug.clone(),
+                suggested_name: item.name.clone(),
+                category: item.category,
+                high_sensitivity: item.high_sensitivity,
+                fields: draft_fields,
+                matched_existing_profile_id: matched_id,
+            }),
+        });
+    }
+
+    let request = ApprovalRequest {
+        id: new_id("req"),
+        scenario_key: "migrate".into(),
+        project_name: project_name.to_string(),
+        project_path: project_path.to_string(),
+        source_label: if source_label.trim().is_empty() {
+            "fork migrate".to_string()
+        } else {
+            source_label.to_string()
+        },
+        is_incremental: existing_proj.is_some(),
+        items: approval_items,
+        requested_at: now_iso(),
+        available_profiles: catalog,
+        biometric_enrolled,
+        source_files: source_files_set.into_iter().collect(),
+        bind_project: true,
+    };
+
+    await_approval_response(app, core, request, staged_import_fields)
 }
 
 fn handle_resolve_run(
