@@ -313,6 +313,8 @@ pub struct DesktopSnapshot {
     pub activities: Vec<ActivityEntry>,
     pub settings: VaultSettings,
     pub skill_clients: Vec<SkillClient>,
+    #[serde(default)]
+    pub sync_status: crate::sync::SyncStatusView,
 }
 
 pub fn now_iso() -> String {

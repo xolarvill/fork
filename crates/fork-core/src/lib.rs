@@ -7,6 +7,7 @@ pub mod os_auth;
 pub mod redactor;
 pub mod skills;
 pub mod store;
+pub mod sync;
 pub mod updater;
 
 pub use crypto::VaultKey;

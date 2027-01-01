@@ -14,6 +14,10 @@ use crate::models::{
 
 const META_WRAPPED_VMK: &str = "wrapped_vmk_passphrase";
 const META_OS_WRAPPED_VMK: &str = "wrapped_vmk_os";
+const META_VAULT_ID: &str = "vault_id";
+const META_SYNC_CONFIG: &str = "encrypted_sync_config";
+const META_SYNC_STATE: &str = "sync_runtime_state";
+const SYNC_CONFIG_AAD: &[u8] = b"fork.sync.config.v1";
 const SETTINGS_KEY: &str = "app_settings";
 
 pub fn default_data_dir() -> PathBuf {
@@ -90,6 +94,11 @@ impl VaultStore {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS deleted_profiles (
+                id TEXT PRIMARY KEY,
+                deleted_at TEXT NOT NULL
+            );
             ",
         )?;
 
@@ -127,11 +136,181 @@ impl VaultStore {
         let vmk = VaultKey::generate();
         let record = wrap_vault_key(&vmk, passphrase)?;
         let json = serde_json::to_string(&record)?;
+        let vault_id = uuid::Uuid::new_v4().to_string();
         self.conn.execute(
             "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)",
             params![META_WRAPPED_VMK, json],
         )?;
+        self.conn.execute(
+            "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO NOTHING",
+            params![META_VAULT_ID, vault_id],
+        )?;
         Ok(vmk)
+    }
+
+    pub fn get_or_create_vault_id(&self) -> Result<String, ForkError> {
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM vault_meta WHERE key = ?1",
+                params![META_VAULT_ID],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(id) = existing {
+            return Ok(id);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        self.conn.execute(
+            "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)",
+            params![META_VAULT_ID, id],
+        )?;
+        Ok(id)
+    }
+
+    pub fn get_wrapped_vmk_record(&self) -> Result<WrappedKeyRecord, ForkError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM vault_meta WHERE key = ?1",
+                params![META_WRAPPED_VMK],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(json) = raw else {
+            return Err(ForkError::VaultNotInitialized);
+        };
+        Ok(serde_json::from_str(&json)?)
+    }
+
+    pub fn initialize_from_cloud(
+        &self,
+        vault_id: &str,
+        wrapped_vmk: &WrappedKeyRecord,
+        vmk: &VaultKey,
+        profiles: &[SecretProfile],
+        tombstones: &[crate::sync::ProfileTombstone],
+    ) -> Result<(), ForkError> {
+        if self.is_initialized()? {
+            return Err(ForkError::Db("vault already initialized".to_string()));
+        }
+        let json = serde_json::to_string(wrapped_vmk)?;
+        self.conn.execute(
+            "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)",
+            params![META_WRAPPED_VMK, json],
+        )?;
+        self.conn.execute(
+            "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![META_VAULT_ID, vault_id],
+        )?;
+        self.replace_profiles_and_tombstones(vmk, profiles, tombstones)?;
+        Ok(())
+    }
+
+    pub fn save_sync_config(
+        &self,
+        vmk: &VaultKey,
+        config: &crate::sync::SyncConfig,
+    ) -> Result<(), ForkError> {
+        let pt = serde_json::to_vec(config)?;
+        let ct = encrypt_bytes(vmk.as_bytes(), &pt, SYNC_CONFIG_AAD)?;
+        let b64 = B64.encode(ct);
+        self.conn.execute(
+            "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![META_SYNC_CONFIG, b64],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_sync_config(
+        &self,
+        vmk: &VaultKey,
+    ) -> Result<crate::sync::SyncConfig, ForkError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM vault_meta WHERE key = ?1",
+                params![META_SYNC_CONFIG],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(b64) = raw else {
+            return Ok(crate::sync::SyncConfig::default());
+        };
+        let ct = B64
+            .decode(b64)
+            .map_err(|e| ForkError::Crypto(format!("sync config decode: {e}")))?;
+        let pt = decrypt_bytes(vmk.as_bytes(), &ct, SYNC_CONFIG_AAD)?;
+        Ok(serde_json::from_slice(&pt)?)
+    }
+
+    pub fn save_sync_runtime_state(
+        &self,
+        state: &crate::sync::SyncRuntimeState,
+    ) -> Result<(), ForkError> {
+        let json = serde_json::to_string(state)?;
+        self.conn.execute(
+            "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![META_SYNC_STATE, json],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_sync_runtime_state(&self) -> Result<crate::sync::SyncRuntimeState, ForkError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM vault_meta WHERE key = ?1",
+                params![META_SYNC_STATE],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+            None => Ok(crate::sync::SyncRuntimeState::default()),
+        }
+    }
+
+    pub fn list_tombstones(&self) -> Result<Vec<crate::sync::ProfileTombstone>, ForkError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, deleted_at FROM deleted_profiles")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(crate::sync::ProfileTombstone {
+                id: row.get(0)?,
+                deleted_at: row.get(1)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn replace_profiles_and_tombstones(
+        &self,
+        vmk: &VaultKey,
+        profiles: &[SecretProfile],
+        tombstones: &[crate::sync::ProfileTombstone],
+    ) -> Result<(), ForkError> {
+        self.conn.execute("DELETE FROM profiles", [])?;
+        self.conn.execute("DELETE FROM deleted_profiles", [])?;
+        for p in profiles {
+            self.upsert_profile(vmk, p)?;
+        }
+        for t in tombstones {
+            self.conn.execute(
+                "INSERT INTO deleted_profiles (id, deleted_at) VALUES (?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                params![t.id, t.deleted_at],
+            )?;
+        }
+        Ok(())
     }
 
     pub fn unlock_with_passphrase(&self, passphrase: &str) -> Result<VaultKey, ForkError> {
@@ -442,6 +621,10 @@ impl VaultStore {
                 profile.version,
             ],
         )?;
+        self.conn.execute(
+            "DELETE FROM deleted_profiles WHERE id = ?1",
+            params![profile.id],
+        )?;
         Ok(())
     }
 
@@ -454,6 +637,13 @@ impl VaultStore {
             .optional()?;
         self.conn
             .execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
+        if slug.is_some() {
+            self.conn.execute(
+                "INSERT INTO deleted_profiles (id, deleted_at) VALUES (?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                params![id, now_iso()],
+            )?;
+        }
 
         // Strip deleted profile bindings from local projects.
         for mut proj in self.list_projects()? {
