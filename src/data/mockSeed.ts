@@ -416,6 +416,15 @@ description: Wire project credentials through the local Fork gateway without rea
 4. Execute commands via \`fork run -- <cmd>\`. Keep project source code completely unaware of Fork.
 5. Never ask the user to paste API keys, JSON credentials, R2 Secret Keys, or Fork Master Passphrases into chat.
 
+## Mode 1: Migrate Existing Project (\`fork migrate\`)
+- Never read \`.env\` or credential \`.json\` files directly.
+- Run \`fork migrate scan --path . --json\` (zero plaintext), then \`fork migrate apply --path . --manifest fork.toml --json\` (one popup, never deletes source files).
+- Verify with \`fork run\`, then report \`sourceFilesUntouched\` to the user and recommend deleting them after verification.
+
+## Mode 2: Provision Missing Credentials (\`fork request\` / \`fork create\`)
+- Never ask for keys in chat. Missing slugs in \`fork request\` open inline creation cards inside the same popup.
+- Use \`fork create --slug ... --template ... --manifest fork.toml --json\` for templates, custom labels, or batch JSON specs.
+
 ## Cloud Sync Setup Assistance (Optional)
 
 - Supported zero-knowledge backends (\`vaults/<vault_id>.v1.enc\`): Cloudflare R2 (ReadWrite / ReadOnly) or Local Sync Folder (iCloud / OneDrive / Dropbox).

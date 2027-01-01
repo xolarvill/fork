@@ -7,7 +7,7 @@
 **A 24/7 local secret gateway for you and your AI agents.**
 
 [![release](https://img.shields.io/github/v/release/neational/fork?color=18181b&label=release)](https://github.com/neational/fork/releases/latest)
-[![status](https://img.shields.io/badge/status-Stage%202%20E2EE%20sync-brightgreen)](#status)
+[![status](https://img.shields.io/badge/status-Stage%203%20migration%20%26%20sync-brightgreen)](#status)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#download)
 [![local](https://img.shields.io/badge/data-local--first-brightgreen)](#)
 [![ui](https://img.shields.io/badge/UI-light%20minimal-fafafa?labelColor=18181b)](#)
@@ -68,11 +68,13 @@ GOOGLE_APPLICATION_CREDENTIALS = "ga4.service_account_json"
 - **Zero popup fatigue** — vault unlock and project binding are decoupled; multi-profile requests merge into one popup, and bound projects run silently.
 - **Pure light, native feel** — bright, minimalist UI tailored to both Windows and macOS, with switchable tray / menu bar icon styles.
 - **Zero-knowledge E2EE sync** — sync encrypted single-file vaults (`vaults/<vault_id>.v1.enc`) via **Cloudflare R2** or a local sync folder, with **read-only** mode for small teams and conflict-safe copies.
+- **Zero-exposure migration** — run `fork migrate scan` / `apply` to import legacy `.env` and Service Account `.json` files into Fork without ever exposing plaintext values to AI agents (auto-deduplicates against your vault and leaves original files untouched for your review).
+- **On-demand provisioning** — when a project references a missing credential, `fork request` or `fork create` opens an inline creation card right inside the same approval popup.
 - **Lightweight update checks** — zero-polling check against GitHub Releases (once per 24h on open or manually in Settings) with one-click platform installer download.
 
 ## Status
 
-Currently at **Stage 2** — native cross-platform local vault, standalone CLI, lightweight update checker, and end-to-end encrypted cloud sync (**Cloudflare R2** & **local sync folders**) are up and running.
+Currently at **Stage 3 (Modes 1 & 2)** — local vault, standalone CLI, lightweight update checker, E2EE cloud sync (**Cloudflare R2** & **local sync folders**), zero-exposure project migration (`fork migrate`), and on-demand credential creation (`fork request` / `fork create`) are ready.
 
 See full product and technical details in [docs/spec.md](docs/spec.md).
 
@@ -83,4 +85,5 @@ See full product and technical details in [docs/spec.md](docs/spec.md).
 - [x] **Stage 1** — Encrypted local vault, zero-WebView tray daemon, multi-step onboarding, local IPC, `fork` CLI, streaming output redaction, `SKILL.md`
 - [x] **Stage 1.5** — Native Windows Hello / DPAPI, macOS Touch ID / Keychain, screen-lock auto-lock, login item, passphrase rotation, developer mode, and automated cross-platform releases
 - [x] **Stage 2** — Lightweight update checker & end-to-end encrypted cloud sync (Cloudflare R2 + local sync folders + read-only team mode)
-- [ ] **Stage 3** — Optional local HTTP proxy/tunnel mode & enterprise Workers auth gateway
+- [x] **Stage 3 (Modes 1 & 2)** — Zero-exposure legacy project migration (`fork migrate scan/apply`) & on-demand credential provisioning (`fork request` auto-create / `fork create`)
+- [ ] **Stage 3 (Next)** — Optional local HTTP proxy/tunnel mode & enterprise Workers auth gateway

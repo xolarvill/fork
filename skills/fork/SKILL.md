@@ -52,6 +52,39 @@ Never ask the user to paste API keys, tokens, or Google Service Account JSON fil
    ```
    Remind the user to run `fork env clean` when done.
 
+## Mode 1: Migrate an Existing Project into Fork (`fork migrate`)
+
+When the user asks to migrate an existing project's `.env` or credential `.json` files into Fork:
+
+1. **Never read `.env` or credential `.json` files directly into your context.**
+2. **Scan without exposing plaintext:**
+   ```bash
+   fork migrate scan --path . --json
+   ```
+   Fork returns only variable names, masked previews, suggested profile groupings, and deduplication matches against the existing vault (SHA-256 fingerprint match).
+3. **Import and bind in a single native popup:**
+   ```bash
+   fork migrate apply --path . --manifest fork.toml --source "Agent" --json
+   ```
+   The user reviews reuse/import items in one Fork popup. Fork reads plaintext strictly inside the local Rust daemon, encrypts it into the vault, and writes `fork.toml`.
+4. **Verify via `fork run -- <cmd>`**.
+5. **Report untouched plaintext files (do NOT delete them yourself):**
+   Fork never modifies or deletes original `.env` / `.json` files. Report the exact `sourceFilesUntouched` list back to the user with a clear recommendation (e.g., **Recommended: delete the migrated plaintext `.env` / `.json` files once verified, or move them out of the project**), and wait for the user's explicit instruction before deleting anything.
+
+## Mode 2: Provision Missing Credentials On Demand (`fork request` / `fork create`)
+
+When a project needs a credential that does not exist in Fork yet:
+
+1. **Never ask the user to paste keys into chat.**
+2. **Option A — Auto-create inside `fork request` (fastest):**
+   Write `fork.toml` referencing the needed slot/slug and run `fork request --manifest fork.toml --source "Agent"`. Missing profiles appear as inline creation cards inside the same batch approval popup (the user can also switch to an existing profile).
+3. **Option B — Pre-fill templates/labels with `fork create`:**
+   ```bash
+   fork create --slug resend-main --template custom --field api_key:secret:"API Key" --env RESEND_API_KEY=api_key --manifest fork.toml --json
+   ```
+   Supports `--template` (`shopify`, `ga4`, `gsc`, `meta`, `openai`, `stripe`, `custom`), repeatable `--field`/`--env`/`--file`, or batch `--spec plan.json`. Updates `fork.toml` automatically once approved.
+4. **Run with `fork run -- <cmd>`** after approval.
+
 ## Cloud Sync Setup Assistance (Optional)
 
 When the user asks to configure Fork Cloud Sync, sync across machines, or share a vault with a small team:
