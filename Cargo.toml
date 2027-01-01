@@ -3,5 +3,5 @@ resolver = "2"
 members = ["crates/fork-core", "crates/fork-cli", "src-tauri"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"

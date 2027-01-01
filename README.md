@@ -6,7 +6,7 @@
 
 **A 24/7 local secret gateway for you and your AI agents.**
 
-[![release](https://img.shields.io/static/v1?label=release&message=v0.4.1&color=18181b)](https://github.com/xolarvill/fork/releases/latest)
+[![release](https://img.shields.io/static/v1?label=release&message=v0.4.2&color=18181b)](https://github.com/xolarvill/fork/releases/latest)
 [![status](https://img.shields.io/badge/status-Stage%203%20migration%20%26%20sync-brightgreen)](#status)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#download)
 [![local](https://img.shields.io/badge/data-local--first-brightgreen)](#)
