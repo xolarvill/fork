@@ -18,7 +18,7 @@ Fork is a **24/7 local-first secret gateway** that lives quietly in your system 
 
 ### Non-Goals (For Now)
 
-- Not a cloud-first SaaS (end-to-end encrypted backup/sync is Stage 2).
+- Not a cloud-first SaaS (optional end-to-end encrypted backup/sync uses your own R2 bucket or local sync folder).
 - Not a team/enterprise IAM platform.
 - Not a browser password manager.
 - Not defending against local malware or compromised administrator accounts on the same OS user session (honest threat model: defend against accidental chat pastes, AI file reads, Git leaks, and log leaks).
@@ -204,20 +204,20 @@ Configurable auto-lock TTL options: **Lock on screen lock**, **4 hours**, **8 ho
 
 ## 9. Phased Roadmap
 
-### Stage 0 — UX-First Interactive Desktop MVP (Current)
+### Stage 0 — UX-First Interactive Desktop MVP (Completed)
 - Real Tauri v2 Windows desktop app with system tray residency and real floating batch-approval window.
 - Pure-light Zinc-Light interface covering Vault, Projects, Activity, Settings, and Approval Popup.
 - Simulated unlock/biometric delay, mock Agent batch triggers (from both UI and tray menu), localStorage persistence, real JSON file dropzone, `fork.toml` generator, `.env` escape hatch state, and simulated stdout redaction log entries.
 - Goal: validate ergonomics, density, approval cadence, and visual calm before writing crypto or IPC plumbing.
 
-### Stage 1 — Local Core & Real CLI
+### Stage 1 — Local Core & Real CLI (Completed)
 - Extract `fork-core` crate (`Argon2id` + `XChaCha20-Poly1305` + SQLite split schema + `zeroize`).
 - Implement OS native unlock (Windows Hello + DPAPI first, then macOS Touch ID / Keychain, Linux Secret Service).
 - Build `fork-cli` with Named Pipe / Unix Socket IPC, `fork catalog --json`, `fork request`, `fork run -- <cmd>` (env injection, ephemeral temp files, streaming stdout/stderr redaction).
 - Ship production `SKILL.md` and real one-click installers for supported coding agents.
 - Swap MVP mock store seamlessly behind the existing React UI.
 
-### Stage 2 — Updater & E2EE Cloud Sync (Implemented)
+### Stage 2 — Updater & E2EE Cloud Sync (Completed)
 - **Lightweight Update Checker (Option B)**: zero-polling GitHub `releases/latest` check (on window open if > 24h since last check, or manually via **Settings → Version**), displaying release notes and downloading/opening the platform-matched installer (`.exe` / `.dmg` / `.deb`).
 - **End-to-End Encrypted Sync (`fork-core::sync`)**:
   - Single-file zero-knowledge envelope (`vaults/<vault_id>.v1.enc`): outer header holds `schemaVersion`, `vaultId`, `revision`, and Argon2id-wrapped `wrappedVmk`; inner payload (profiles + delete tombstones) is encrypted with `XChaCha20-Poly1305` (AAD bound to `vault_id`).
@@ -226,8 +226,10 @@ Configurable auto-lock TTL options: **Lock on screen lock**, **4 hours**, **8 ho
   - Conflict-safe per-profile merge: tombstones prevent resurrection; concurrent divergent edits keep the newer version primary and preserve the older copy as `<slug>-conflict-YYYYMMDD`.
   - Event-driven auto-sync on unlock and profile writes (zero background polling). First-time Onboarding stays a focused 2-step local flow (`vault_setup` → `first_profile`) with an optional **Restore from Cloud** link; Cloud Sync setup lives in an on-demand 3-step wizard under **Settings → 云同步** with hover tooltips and matching `SKILL.md` guidance.
 
-### Stage 3 — Project Migration, On-Demand Provisioning & Enterprise Gateway
-- **Mode 1 — Existing Project Migration (`fork migrate scan` / `apply`)** *(Implemented)*: zero-exposure local `.env` / Service Account `.json` scanner (path-confined inside the project root), SHA-256 fingerprint deduplication against unlocked vault profiles, single-popup import keeping plaintext strictly in Rust daemon memory (never crossing into WebView or Agent context), and automatic `fork.toml` generation. Original plaintext files are never modified or deleted; the CLI reports `sourceFilesUntouched` so the Agent recommends cleanup to the user.
-- **Mode 2 — On-Demand Credential Provisioning (`fork request` auto-create & `fork create`)** *(Implemented)*: missing profile slugs in `fork.toml` open inline creation cards directly inside the single batch approval popup (with a switcher to reuse an existing profile). `fork create` adds template/label/batch JSON spec support and auto-updates `fork.toml`.
+### Stage 3 — Project Migration & On-Demand Provisioning (Completed)
+- **Mode 1 — Existing Project Migration (`fork migrate scan` / `apply`)**: zero-exposure local `.env` / Service Account `.json` scanner (path-confined inside the project root), SHA-256 fingerprint deduplication against unlocked vault profiles, single-popup import keeping plaintext strictly in Rust daemon memory (never crossing into WebView or Agent context), and automatic `fork.toml` generation. Original plaintext files are never modified or deleted; the CLI reports `sourceFilesUntouched` so the Agent recommends cleanup to the user.
+- **Mode 2 — On-Demand Credential Provisioning (`fork request` auto-create & `fork create`)**: missing profile slugs in `fork.toml` open inline creation cards directly inside the single batch approval popup (with a switcher to reuse an existing profile). `fork create` adds template/label/batch JSON spec support and auto-updates `fork.toml`.
+
+### Optional Future Extensions
 - Optional local HTTP proxy/tunnel mode for pure-HTTP APIs (so secrets never enter child process memory) with live request inspection in the tray.
 - Optional Cloudflare Workers + D1 zero-knowledge enterprise gateway in front of R2 (per-member key envelopes for instant offboarding revocation, role-based vault access, centralized redacted audit logs).

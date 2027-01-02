@@ -4,10 +4,9 @@
 
 # Fork
 
-**A 24/7 local secret gateway for you and your AI agents.**
+**A 24/7 local-first credential gateway for you and your AI agents.**
 
 [![release](https://img.shields.io/static/v1?label=release&message=v0.4.2&color=18181b)](https://github.com/xolarvill/fork/releases/latest)
-[![status](https://img.shields.io/badge/status-Stage%203%20migration%20%26%20sync-brightgreen)](#status)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#download)
 [![local](https://img.shields.io/badge/data-local--first-brightgreen)](#)
 [![ui](https://img.shields.io/badge/UI-light%20minimal-fafafa?labelColor=18181b)](#)
@@ -15,7 +14,7 @@
 </div>
 
 
-Fork sits quietly in your system and keeps all secrets in a vault for distribution. You store each credential once — Admin tokens, Google service account JSON files, Meta Ads tokens, AI keys — and reuse them across every project with **one batch approval popup** and **zero source code changes**.
+Fork sits quietly in your system and keeps all credentials in an encrypted vault for distribution. You store each credential once — Admin tokens, Google service account JSON files, Meta Ads tokens, AI keys — and reuse them across every project with **one batch approval popup** and **zero source code changes**.
 
 ## Download
 
@@ -72,18 +71,7 @@ GOOGLE_APPLICATION_CREDENTIALS = "ga4.service_account_json"
 - **On-demand provisioning** — when a project references a missing credential, `fork request` or `fork create` opens an inline creation card right inside the same approval popup.
 - **Lightweight update checks** — zero-polling check against GitHub Releases (once per 24h on open or manually in Settings) with one-click platform installer download.
 
-## Status
+## Documentation
 
-Currently at **Stage 3 (Modes 1 & 2)** — local vault, standalone CLI, lightweight update checker, E2EE cloud sync (**Cloudflare R2** & **local sync folders**), zero-exposure project migration (`fork migrate`), and on-demand credential creation (`fork request` / `fork create`) are ready.
-
-See full product and technical details in [docs/spec.md](docs/spec.md).
-
-## Roadmap
-
-- [x] Product & technical specification (`docs/spec.md`)
-- [x] **Stage 0** — Pure-light desktop UX MVP (Windows & macOS native chrome, tray icon switcher, batch approval popup)
-- [x] **Stage 1** — Encrypted local vault, zero-WebView tray daemon, multi-step onboarding, local IPC, `fork` CLI, streaming output redaction, `SKILL.md`
-- [x] **Stage 1.5** — Native Windows Hello / DPAPI, macOS Touch ID / Keychain, screen-lock auto-lock, login item, passphrase rotation, developer mode, and automated cross-platform releases
-- [x] **Stage 2** — Lightweight update checker & end-to-end encrypted cloud sync (Cloudflare R2 + local sync folders + read-only team mode)
-- [x] **Stage 3 (Modes 1 & 2)** — Zero-exposure legacy project migration (`fork migrate scan/apply`) & on-demand credential provisioning (`fork request` auto-create / `fork create`)
-- [ ] **Stage 3 (Next)** — Optional local HTTP proxy/tunnel mode & enterprise Workers auth gateway
+- Architecture & technical specification: [docs/spec.md](docs/spec.md)
+- Canonical AI Agent skill: [skills/fork/SKILL.md](skills/fork/SKILL.md)
